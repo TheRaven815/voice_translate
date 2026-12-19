@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ntpath
-import soundcard as sc
 
 
 NONE_OUTPUT = "Hiçbiri"
@@ -32,6 +31,8 @@ def is_none_output(label: str | None) -> bool:
 
 
 def list_devices() -> None:
+    import soundcard as sc
+
     print("Hoparlörler:")
     def_sp = sc.default_speaker()
     for s in sc.all_speakers():
@@ -48,7 +49,7 @@ def list_devices() -> None:
             print(f"  - {m.name}")
 
 def pick_loopback(device_substr: str | None):
-    loops = [m for m in sc.all_microphones(include_loopback=True) if m.isloopback]
+    loops = [m for m in all_inputs() if m.isloopback]
     if not loops:
         raise RuntimeError("Loopback cihaz bulunamadı.")
     if device_substr:
@@ -56,7 +57,7 @@ def pick_loopback(device_substr: str | None):
             if device_substr.lower() in m.name.lower():
                 return m
         raise RuntimeError(f"'{device_substr}' ile eşleşen loopback cihaz yok.")
-    default_sp = sc.default_speaker()
+    default_sp = default_speaker()
     if default_sp is not None:
         for m in loops:
             if default_sp.name in m.name or m.name in default_sp.name:
@@ -174,18 +175,24 @@ def find_output_by_label(devices, label: str | None):
 
 
 def all_inputs():
+    import soundcard as sc
+
     return list(sc.all_microphones(include_loopback=True))
 
 
 def all_outputs():
+    import soundcard as sc
+
     return list(sc.all_speakers())
 
 
 def default_speaker():
+    import soundcard as sc
+
     return sc.default_speaker()
 
 def pick_speaker(device_substr: str | None = None):
-    speakers = list(sc.all_speakers())
+    speakers = all_outputs()
     if not speakers:
         return None
     if device_substr:
@@ -197,4 +204,6 @@ def pick_speaker(device_substr: str | None = None):
 
 
 def default_microphone():
+    import soundcard as sc
+
     return sc.default_microphone()

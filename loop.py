@@ -12,11 +12,13 @@ import os
 import sys
 import time
 import warnings
+from functools import cached_property
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import numpy as np
-from google import genai
-from google.genai import types
+if TYPE_CHECKING:
+    from google.genai import types
 
 from i18n import t as _t
 from logger import get_logger
@@ -243,6 +245,8 @@ def build_config(
     modalities: list[str] | None = None,
     system_instruction: str | None = None,
 ) -> types.LiveConnectConfig:
+    from google.genai import types
+
     if src:
         input_tr = types.AudioTranscriptionConfig(language_codes=[src])
     else:
@@ -252,14 +256,11 @@ def build_config(
     sys_inst = None
     if system_instruction:
         sys_inst = types.Content(parts=[types.Part(text=system_instruction)])
+    # Live Translate bağlamı sunucuda yönetir; sıfır eşikler 1007 ile reddedilir.
     return types.LiveConnectConfig(
         response_modalities=mods,
         input_audio_transcription=input_tr,
         output_audio_transcription=out_tr,
-        context_window_compression=types.ContextWindowCompressionConfig(
-            trigger_tokens=0,
-            sliding_window=types.SlidingWindow(target_tokens=0),
-        ),
         translation_config=types.TranslationConfig(
             target_language_code=dst,
         ),
@@ -269,6 +270,8 @@ def build_config(
 
 async def validate_live_api_key(api_key: str) -> None:
     """Anahtarı uygulamanın kullandığı gerçek Live modeliyle doğrular."""
+    from google import genai
+
     client = genai.Client(http_options={"api_version": "v1beta"}, api_key=api_key)
     try:
         async with client.aio.live.connect(
@@ -431,13 +434,12 @@ class SystemAudioLoop:
         glossary: dict[str, str] | list[str] | str | None = None,
     ):
         self.model = model or os.environ.get("GEMINI_LIVE_MODEL") or DEFAULT_MODEL
-        self.client = genai.Client(
-            http_options={"api_version": "v1beta"},
-            api_key=api_key,
-        )
+        # Arayüz bu nesneyi başlat/durdur için hemen kullanır. SDK'yı yalnız
+        # bağlantıyı açan oturum thread'inde yükle.
+        self.client = None
+        self._api_key = api_key
         self.source_mic = source_mic
         self.output_speaker = output_speaker
-        modalities = ["AUDIO"]
         full_instruction = system_instruction or ""
         if glossary:
             if isinstance(glossary, dict):
@@ -452,9 +454,7 @@ class SystemAudioLoop:
                 if full_instruction
                 else glossary_text
             )
-        self.config = build_config(
-            src, dst, modalities=modalities, system_instruction=full_instruction or None
-        )
+        self._config_args = (src, dst, full_instruction or None)
         self._emit = on_text or self._console_emit
         self.console_input = console_input
         self.volume = max(0.0, min(2.0, float(volume)))
@@ -525,6 +525,11 @@ class SystemAudioLoop:
         # soundcard importundaki 'always' filtresinin önüne geçen global susturma;
         # blok başına değil, bir kez kurulur.
         ensure_discontinuity_suppressed()
+
+    @cached_property
+    def config(self) -> types.LiveConnectConfig:
+        src, dst, instruction = self._config_args
+        return build_config(src, dst, modalities=["AUDIO"], system_instruction=instruction)
 
     def pause(self) -> None:
         if not self.is_paused:
@@ -750,6 +755,8 @@ class SystemAudioLoop:
                 if text.lower() == "q":
                     break
                 if text and self.session is not None:
+                    from google.genai import types
+
                     content = types.Content(role="user", parts=[types.Part(text=text)])
                     await self.session.send_client_content(turns=content, turn_complete=True)
         finally:
@@ -1050,6 +1057,8 @@ class SystemAudioLoop:
 
     def _next_config(self):
         """Bir sonraki soket: varsa devam belirteci, yoksa yeni oturum."""
+        from google.genai import types
+
         if self._resumption_disabled:
             return self.config
         try:
@@ -1071,6 +1080,14 @@ class SystemAudioLoop:
 
     async def _connect_new(self):
         config = self._next_config()
+        if self.client is None:
+            from google import genai
+
+            if self._user_stop.is_set():
+                raise asyncio.CancelledError("Kullanıcı çıkışı")
+            self.client = genai.Client(http_options={"api_version": "v1beta"}, api_key=self._api_key)
+        if self._user_stop.is_set():
+            raise asyncio.CancelledError("Kullanıcı çıkışı")
         cm = self.client.aio.live.connect(model=self.model, config=config)
         try:
             session = await cm.__aenter__()

@@ -15,6 +15,7 @@ import tkinter.font as tkfont
 from collections import deque
 from pathlib import Path
 from tkinter import messagebox
+from typing import TYPE_CHECKING
 
 from applications import application_inputs, format_application_name
 from process_audio import process_audio_supported
@@ -40,7 +41,6 @@ from devices import (
     is_application_input_label,
     is_none_output,
     none_output_label,
-    pick_loopback,
 )
 from export import (
     TranscriptItem,
@@ -64,8 +64,7 @@ from languages import (
 )
 from i18n import get_ui_lang, set_ui_lang, t
 from hotkeys import GlobalHotkeys
-from logger import append_history, get_logger, log_exception, setup_logging
-from loop import SystemAudioLoop, open_capture_recorder, validate_live_api_key
+from logger import append_history, clear_history, get_logger, load_recent_history, log_exception, setup_logging
 from reconnect import (
     _PERMANENT_LIVE_ERRORS,
     _is_planned_renewal,
@@ -85,7 +84,7 @@ from .overlay import OverlayMixin
 from .preview import _InputPreviewMonitor
 from .settings_dialog import SettingsDialogMixin
 from .theme import C, apply_icon, dark_titlebar, pick_fonts, prepare_app_id
-from .widgets import CheckToggle, IconButton, LevelSlider, Select, ThemeSwitch, TranscriptSearchBar
+from .widgets import AppPickerList, CheckToggle, IconButton, LevelSlider, Select, ThemeSwitch, TranscriptSearchBar
 from .win32 import (
     SingleInstanceMixin,
     _GEOMETRY_RE,
@@ -98,7 +97,89 @@ from .win32 import (
 )
 
 
+if TYPE_CHECKING:
+    from loop import SystemAudioLoop
+
+
+def _create_audio_loop(**kwargs):
+    from loop import SystemAudioLoop
+
+    return SystemAudioLoop(**kwargs)
+
+
+async def validate_live_api_key(key: str) -> None:
+    from loop import validate_live_api_key as validate
+
+    await validate(key)
+
+
+class _ScannedDevice:
+    """Windows'ta her .name okuması aygıtı yeniden açar; tarama başına bir kez oku."""
+
+    def __init__(self, device):
+        self._device = device
+        self.name = device.name
+
+    def __getattr__(self, name):
+        return getattr(self._device, name)
+
+
+def _scan_devices():
+    inputs = [_ScannedDevice(device) for device in all_inputs()]
+    inputs.extend(application_inputs())
+    outputs = [_ScannedDevice(device) for device in all_outputs()]
+    try:
+        speaker = default_speaker()
+        default_name = speaker.name if speaker else None
+    except Exception:
+        default_name = None
+    return inputs, outputs, default_name
+
+
+def _device_worker(requested, closed, results):
+    # İlk SoundCard yüklemesini yapan thread, ses oturumu boyunca canlı kalır.
+    while True:
+        requested.wait()
+        requested.clear()
+        if closed.is_set():
+            return
+        try:
+            message = ("devices_scanned", *_scan_devices())
+        except Exception as exc:
+            message = ("device_scan_error", str(exc))
+        if not closed.is_set():
+            results.put(message)
+
+
+def _history_worker(jobs, results):
+    # Okuma ve temizleme, daha önce sıraya giren yazmaları geçemez.
+    while True:
+        job = jobs.get()
+        try:
+            if job is None:
+                return
+            action, *args = job
+            if action == "load":
+                request, limit = args
+                results.put(("history_loaded", request, load_recent_history(limit=limit)))
+            elif action == "clear":
+                results.put(("history_cleared", clear_history()))
+            else:
+                heard, trans, src, dst, timestamp = args
+                append_history(heard, trans, src=src, dst=dst, timestamp=timestamp)
+        except Exception as exc:
+            log_exception(exc, "History error")
+            if action == "clear":
+                results.put(("history_cleared", False))
+            elif action == "load":
+                results.put(("history_loaded", request, None))
+        finally:
+            jobs.task_done()
+
+
 class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, tk.Tk):
+    PUMP_BATCH = 64
+    PUMP_BUDGET_S = 0.008
     MAX_LOG_LINES = 500
     LOG_TRIM_BATCH = 100
     MAX_PANE_LINES = 2000
@@ -125,6 +206,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         C.apply_theme(self._theme)
         set_ui_lang(getattr(cfg, "ui_lang", "tr"))
         super().__init__()
+        self.withdraw()
         self._activate_slot = activate_slot
         self.title(APP_TITLE)
         apply_icon(self)
@@ -143,6 +225,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self._stopping = threading.Event()
         self._closed = threading.Event()
         self._scan_thread: threading.Thread | None = None
+        self._scan_requested = threading.Event()
         self._session_id: int = 0
         self._pending_restart: bool = False
         self.inputs: list = []
@@ -151,12 +234,12 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self._settings: tk.Toplevel | None = None
         self._application_picker: tk.Toplevel | None = None
         self._application_picker_sources: list = []
-        self._application_list: tk.Listbox | None = None
+        self._application_list: AppPickerList | None = None
         self._application_select_btn: tk.Button | None = None
         self._applications: list = []
         self._last_input_label = ""
         self._handling_input_selection = False
-        self.key_var: tk.StringVar = tk.StringVar(value=resolve_api_key())
+        self.key_var: tk.StringVar = tk.StringVar(value=resolve_api_key(settings=cfg))
         self.key_entry: tk.Entry | None = None
         self.mask_btn: tk.Label | None = None
         self.key_edge: tk.Frame | None = None
@@ -264,10 +347,11 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self._detected_source_code: str | None = None
         self._history_write_q: queue.Queue = queue.Queue()
         self._history_writer: threading.Thread | None = None
+        self._history_request = 0
+        self._pane_batch: dict[tk.Text, list[str]] | None = None
         # Başlatmadan önce girişten VU besleyen bağımsız önizleme izleyicisi.
         # Oturum çalışırken durdurulur; yakalama/çeviri hattına dokunmaz.
         self._preview = _InputPreviewMonitor()
-        self._preview.start()
         setup_logging()
         if self.always_on_top:
             try:
@@ -280,6 +364,8 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self.font_body = fonts["body"]
         self.font_log = fonts["log"]
         self._build()
+        dark_titlebar(self, dark=(self._theme != "light"))
+        self.deiconify()
         self._hotkeys = GlobalHotkeys(
             lambda action: self.log_queue.put(("hotkey", action)),
             push_to_talk=self.push_to_talk,
@@ -287,9 +373,8 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         hotkey_error = self._restore_global_hotkeys()
         if hotkey_error and sys.platform == "win32":
             self._append(f"[uyarı] Genel kısayollar etkinleştirilemedi: {hotkey_error}\n")
-        self.refresh_devices(async_scan=True)
-        dark_titlebar(self, dark=(self._theme != "light"))
-        self._pump_after_id = self.after(120, self._pump_log)
+        self._initial_scan_id = self.after(1, self._initial_scan)
+        self._pump_after_id = self.after(120, self._scheduled_pump)
         update_error = consume_update_error()
         if update_error:
             self._append(f"[hata] {update_error}\n")
@@ -400,6 +485,8 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self.meter = tk.Canvas(self._rail_st, width=56, height=8, bg=C.line, highlightthickness=0, bd=0)
         self.meter.pack(side=tk.RIGHT, pady=2)
         self._meter_bar = self.meter.create_rectangle(0, 0, 0, 8, fill=C.live, outline="")
+        self._meter_width = 0
+        self._timer_text = ""
 
         # Only device/language settings scroll; session controls stay in the footer.
         self._rail_canvas = canvas = tk.Canvas(rail, bg=C.rail, bd=0, highlightthickness=0)
@@ -671,9 +758,10 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             if self._worker_alive() and loop_obj is not None:
                 # None (Hiçbiri) dahildir: oynatma hattı text-only'e geçer.
                 try:
-                    loop_obj.swap_output(self._resolve_output_device())
+                    speaker = self._resolve_output_device()
+                    loop_obj.swap_output(speaker)
                     if hasattr(self, "_loop_kwargs"):
-                        self._loop_kwargs["output_speaker"] = self._resolve_output_device()
+                        self._loop_kwargs["output_speaker"] = speaker
                 except Exception:
                     pass
             self._sync_source_dub()
@@ -1083,44 +1171,40 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self.src_var.set(b)
         self.dst_var.set(a)
 
+    def _initial_scan(self):
+        self._initial_scan_id = None
+        self.refresh_devices(async_scan=True)
+
     def refresh_devices(self, async_scan: bool = True):
-        stopping = self.worker is not None and self.worker.is_alive()
-        if async_scan:
-            log_queue = self.log_queue
-            closed = self._closed
-
-            def _scan():
-                try:
-                    if closed.is_set():
-                        return
-                    ins = all_inputs()
-                    if closed.is_set():
-                        return
-                    ins.extend(application_inputs())
-                    if closed.is_set():
-                        return
-                    outs = all_outputs()
-                    if not closed.is_set():
-                        log_queue.put(("devices_scanned", ins, outs, stopping))
-                except Exception as e:
-                    if not closed.is_set():
-                        log_queue.put(("device_scan_error", str(e)))
-
-            scan_thread = threading.Thread(target=_scan, name="device-scan", daemon=True)
-            self._scan_thread = scan_thread
-            scan_thread.start()
+        if self._initial_scan_id is not None:
+            self.after_cancel(self._initial_scan_id)
+            self._initial_scan_id = None
+        if not async_scan:
+            self._apply_devices(*_scan_devices())
             return
+        if self._scan_thread is None:
+            self._scan_thread = threading.Thread(
+                target=_device_worker, args=(self._scan_requested, self._closed, self.log_queue),
+                name="device-scan", daemon=True,
+            )
+            self._scan_thread.start()
+        self._scan_requested.set()
 
-        ins = all_inputs()
-        ins.extend(application_inputs())
-        outs = all_outputs()
-        self._apply_devices(ins, outs, stopping)
-
-    def _apply_devices(self, ins, outs, stopping: bool):
+    def _apply_devices(self, ins, outs, default_name: str | None = None):
         previous_input = self._resolve_input_device()
         stopping = self._worker_alive()
         self.inputs = list(ins)
         self._applications = [source for source in self.inputs if getattr(source, "is_application", False)]
+        if self._application_list is not None:
+            selected = self._application_list.curselection()
+            current = self._application_picker_sources[selected[0]] if selected else previous_input
+            self._fill_application_picker(self._applications)
+            if self._applications:
+                index = next((i for i, item in enumerate(self._applications)
+                              if device_key(item) == device_key(current)), 0)
+                self._application_list.selection_set(index)
+                self._application_list.see(index)
+                self._update_application_select_state()
         physical_inputs = [source for source in self.inputs if not getattr(source, "is_application", False)]
         self.outputs = outs
         self.out_box["values"] = [none_output_label()] + [s.name for s in outs]
@@ -1151,9 +1235,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             self.in_box["values"] = [display_input_label(source) for source in physical_inputs] + [label, t("application_picker")]
             self.in_var.set(label)
         else:
-            self.in_box["values"] = [display_input_label(source) for source in physical_inputs]
-            if process_audio_supported():
-                self.in_box["values"] = [*self.in_box["values"], t("application_picker")]
+            self.in_box["values"] = self._visible_input_values()
             if cur_in and cur_in in self.in_box["values"] and cur_in != t("application_picker"):
                 pass
             elif not stopping and cfg.input_device != t("application_picker") and (
@@ -1168,15 +1250,10 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                 loops = [source for source in physical_inputs if getattr(source, "isloopback", False)]
                 default_in = None
                 if loops:
-                    try:
-                        default_sp = default_speaker()
-                        if default_sp is not None:
-                            default_in = next(
-                                (source for source in loops if default_sp.name in source.name or source.name in default_sp.name),
-                                None,
-                            )
-                    except Exception:
-                        pass
+                    if default_name:
+                        default_in = next(
+                            (s for s in loops if default_name in s.name or s.name in default_name), None
+                        )
                     if default_in is None:
                         default_in = loops[0]
                 elif physical_inputs:
@@ -1193,10 +1270,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             elif cfg.output_device and cfg.output_device in self.out_box["values"]:
                 self.out_var.set(cfg.output_device)
             else:
-                try:
-                    self.out_var.set(default_speaker().name)
-                except Exception:
-                    self.out_var.set(none_output_label())
+                self.out_var.set(default_name or none_output_label())
         self._update_input_hint()
         try:
             self._sync_preview_device()
@@ -1228,33 +1302,14 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             pass
         self.log.see(tk.END)
 
-    def _enqueue_history_write(self, heard: str, trans: str, *, src: str, dst: str, timestamp: float) -> None:
-        """Konuşma geçmişini arka planda diske yazar; UI thread'ini bloklamaz."""
-        q = self._history_write_q
-        q.put((heard, trans, src, dst, timestamp))
+    def _queue_history(self, *job) -> None:
+        self._history_write_q.put(job)
         if self._history_writer is None or not self._history_writer.is_alive():
-
-            def _writer():
-                while True:
-                    item = q.get()
-                    try:
-                        if item is None:
-                            break
-                        h_txt, t_txt, s_code, d_code, ts = item
-                        try:
-                            append_history(h_txt, t_txt, src=s_code, dst=d_code, timestamp=ts)
-                        except Exception as exc:
-                            log_exception(exc, "History write error")
-                    finally:
-                        q.task_done()
-
-            self._history_writer = threading.Thread(target=_writer, name="ahenk-history", daemon=True)
+            self._history_writer = threading.Thread(
+                target=_history_worker, args=(self._history_write_q, self.log_queue),
+                name="ahenk-history", daemon=True,
+            )
             self._history_writer.start()
-
-    def _wait_history_writes(self) -> None:
-        writer = getattr(self, "_history_writer", None)
-        if writer is not None and writer.is_alive():
-            self._history_write_q.join()
 
     def _flush_history(self, now: float, *, force: bool = False) -> None:
         while self._history_trans:
@@ -1290,7 +1345,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             else:
                 heard_text = heard.text if heard else ""
             self._history_trans.popleft()
-            self._enqueue_history_write(heard_text, item.text, src=src, dst=dst, timestamp=start)
+            self._queue_history("write", heard_text, item.text, src, dst, start)
 
     def _toggle_start_stop(self):
         if self.worker is not None and self.worker.is_alive():
@@ -1534,7 +1589,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         elif text.strip():
             self._show_jump_pill(widget)
         if self._find_bar is not None and self._find_bar.is_open:
-            self._find_bar.refresh(scroll=False, preserve_index=True)
+            self._find_bar.schedule_refresh()
         if widget is self.trans and self._overlay is not None and self._overlay.winfo_exists():
             last = widget.get("end - 2 lines linestart", "end - 1 chars").strip()
             if not last:
@@ -1586,12 +1641,20 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         else:
             self.log_queue.put(msg)
 
+    def _flush_panes(self) -> None:
+        batch, self._pane_batch = self._pane_batch, None
+        if batch:
+            for widget, parts in batch.items():
+                self._write_pane(widget, "".join(parts))
+
     def _handle_transcript_message(self, msg) -> bool:
         if not isinstance(msg, tuple) or not msg:
             return False
         kind = msg[0]
         if kind not in self._TRANSCRIPT_EVENTS:
             return False
+        if self._pane_batch is None:
+            self._pane_batch = {}
         timestamp = msg[2] if len(msg) > 2 else time.time()
         if kind == "transcript_boundary":
             self._finish_transcripts(timestamp)
@@ -1620,7 +1683,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         if item is None:
             return
         self._append_transcript_item(item)
-        self._write_pane(getattr(self, stream), "\n")
+        self._emit_pane_text(stream, "\n")
         if not self.save_history or item.timestamp < self._history_cutoff:
             return
         if stream == "heard":
@@ -1632,6 +1695,13 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             self._history_trans.append((item, src, dst))
         if flush:
             self._flush_history(now)
+
+    def _emit_pane_text(self, stream: str, text: str) -> None:
+        widget = getattr(self, stream)
+        if self._pane_batch is not None:
+            self._pane_batch.setdefault(widget, []).append(text)
+        else:
+            self._write_pane(widget, text)
 
     def _append_live_transcript(self, stream: str, text: str, timestamp: float) -> None:
         buf_attr, start_attr = f"_curr_{stream}_buf", f"_curr_{stream}_start"
@@ -1659,7 +1729,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             if take:
                 setattr(self, buf_attr, combined[:cut])
                 self._transcript_last[stream] = timestamp
-                self._write_pane(getattr(self, stream), text[:take].rstrip("\r\n"))
+                self._emit_pane_text(stream, text[:take].rstrip("\r\n"))
             if boundary or cut < len(combined):
                 self._finish_transcript(stream, timestamp)
             text = text[take:]
@@ -1717,6 +1787,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             self._curr_trans_start = None
             if self._overlay is not None and self._overlay.winfo_exists():
                 self._overlay_text = ""
+                self._overlay_widths = None
                 self.overlay_label.configure(text="...")
             self.transcript_items = [it for it in self.transcript_items if it.stream != "trans"]
         if target_stream is not None:
@@ -1765,7 +1836,9 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
 
     def _update_meter(self, level: float, *, fill: str | None = None) -> None:
         w = int(max(0.0, min(1.0, level)) * 56)
-        self.meter.coords(self._meter_bar, 0, 0, w, 8)
+        if w != self._meter_width:
+            self.meter.coords(self._meter_bar, 0, 0, w, 8)
+            self._meter_width = w
         if fill is not None:
             self.meter.itemconfigure(self._meter_bar, fill=fill)
 
@@ -1954,7 +2027,6 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
     def set_theme(self, name: str) -> None:
         self._theme = name
         C.apply_theme(name)
-        dark_titlebar(self, dark=(name != "light"))
         try:
             save_preferences(theme=name)
         except OSError:
@@ -2276,11 +2348,32 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                     )
                 except tk.TclError:
                     pass
+    def _set_timer_text(self, text: str):
+        if self._timer_text != text:
+            self.timer_lbl.configure(text=text)
+            self._timer_text = text
+
+    def _scheduled_pump(self):
+        self._pump_after_id = None
+        self._pump_log()
+
     def _pump_log(self):
+        # Sınır aşılırsa kalan iletileri sırayı koruyarak sonraki Tk turuna bırak.
+        if self._pump_after_id is not None:
+            self.after_cancel(self._pump_after_id)
+            self._pump_after_id = None
+        deadline = time.perf_counter() + self.PUMP_BUDGET_S
+        drained = False
         try:
-            while True:
+            for index in range(self.PUMP_BATCH):
+                if index and time.perf_counter() >= deadline:
+                    break
                 msg = self.log_queue.get_nowait()
                 try:
+                    if self._handle_transcript_message(msg):
+                        continue
+                    if self._pane_batch is not None:
+                        self._flush_panes()
                     if msg == "__stopped__" or (isinstance(msg, tuple) and len(msg) > 0 and msg[0] == "__stopped__"):
                         sid = msg[1] if isinstance(msg, tuple) and len(msg) > 1 else None
                         if sid is not None and sid != self._session_id:
@@ -2313,8 +2406,6 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                                 pass
                             if self.status.cget("text") not in ("Hata", "Error"):
                                 self._set_status("Durdu", C.dim)
-                        continue
-                    if self._handle_transcript_message(msg):
                         continue
                     if isinstance(msg, tuple):
                         kind = msg[0]
@@ -2362,6 +2453,11 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                         elif kind == "update_progress":
                             if self._update_cancel is not None and not self._update_cancel.is_set():
                                 self._paint_download_progress(float(payload))
+                        elif kind == "history_loaded":
+                            if payload == self._history_request:
+                                self._show_history_records(msg[2])
+                        elif kind == "history_cleared":
+                            self._history_clear_complete(payload)
                         elif kind == "devices_scanned":
                             if self.winfo_exists():
                                 self._apply_devices(payload, msg[2], msg[3])
@@ -2375,20 +2471,24 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                 except Exception as e:
                     self._append(f"[hata] Arayüz kuyruk hatası: {e}\n")
         except queue.Empty:
-            now_ts = time.time()
-            self._finish_idle_transcripts(now_ts)
-            self._flush_history(now_ts)
+            drained = True
         finally:
+            try:
+                if drained:
+                    now_ts = time.time()
+                    self._finish_idle_transcripts(now_ts)
+                    self._flush_history(now_ts)
+                if self._pane_batch is not None:
+                    self._flush_panes()
+            except Exception as exc:
+                self._append(f"[hata] Arayüz kuyruk hatası: {exc}\n")
             downloading = self._download_fraction is not None
-            if downloading:
-                pass
-            elif self.worker is not None and self.worker.is_alive() and self.session_start_time:
-                elapsed = int(time.time() - self.session_start_time)
-                m, s = divmod(elapsed, 60)
-                if hasattr(self, "timer_lbl"):
-                    self.timer_lbl.configure(text=f"{m:02d}:{s:02d}")
-            elif hasattr(self, "timer_lbl"):
-                self.timer_lbl.configure(text="")
+            if not downloading:
+                if self._worker_alive() and self.session_start_time:
+                    m, s = divmod(int(time.time() - self.session_start_time), 60)
+                    self._set_timer_text(f"{m:02d}:{s:02d}")
+                else:
+                    self._set_timer_text("")
             if downloading:
                 pass
             elif self.loop_obj is not None:
@@ -2415,7 +2515,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                 except Exception:
                     pass
             try:
-                self._pump_after_id = self.after(120, self._pump_log)
+                self._pump_after_id = self.after(120 if drained else 1, self._scheduled_pump)
             except tk.TclError:
                 self._pump_after_id = None
 
@@ -2451,7 +2551,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         if not preserve_transcript:
             # Geçmişi silme; yeni oturum paragraf olarak aşağıdan devam etsin.
             for widget in (self.heard, self.trans):
-                if widget.get("1.0", "end-1c").strip():
+                if widget.search(r"\S", "1.0", stopindex="end-1c", regexp=True):
                     widget.insert(tk.END, "\n", ("body", "ltr"))
                     widget.see(tk.END)
             if getattr(self, "_timeline_start_time", None) is None:
@@ -2481,7 +2581,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             "volume": 1.0,
             "glossary": parse_glossary(getattr(self, "glossary", "")),
         }
-        self.loop_obj = SystemAudioLoop(**self._loop_kwargs)
+        self.loop_obj = _create_audio_loop(**self._loop_kwargs)
         start_paused = (
             bool(getattr(self, "_paused", False))
             if preserve_transcript
@@ -2527,7 +2627,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                 new_loop = clone_loop_for_retry(
                     self.loop_obj,
                     self._loop_kwargs,
-                    lambda **kw: SystemAudioLoop(**kw),
+                    _create_audio_loop,
                 )
                 self.loop_obj = new_loop
                 if self._stopping.is_set():
@@ -2576,8 +2676,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self._stopping.set()
         self._release_source_dub()
         self.session_start_time = None
-        if hasattr(self, "timer_lbl"):
-            self.timer_lbl.configure(text="")
+        self._set_timer_text("")
         if self.loop_obj is not None:
             self.loop_obj.request_stop()
         if getattr(self, "_pending_restart", False):
@@ -2655,7 +2754,6 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             if self._history_find_bar is not None and self._history_find_bar.winfo_exists():
                 self._history_find_bar.set_labels(label_text=t("find_placeholder"), close_tip=t("close"))
             self._populate_history_window()
-        self._update_input_hint()
         self._refresh_key_notice()
         if hasattr(self, "src_box"):
             src_current = canonical_name(self.src_var.get())
@@ -2736,12 +2834,17 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         except queue.Empty:
             pass
         self._finish_transcripts(time.time())
+        self._pane_batch = None
         self.destroy()
 
     def destroy(self):
         closed = getattr(self, "_closed", None)
         if closed is not None:
             closed.set()
+            self._scan_requested.set()
+        if self._initial_scan_id is not None:
+            self.after_cancel(self._initial_scan_id)
+            self._initial_scan_id = None
         if self._update_cancel is not None:
             self._update_cancel.set()
         self._stop_activate_listener()
@@ -2776,6 +2879,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             self._history_writer.join(timeout=2.0)
             self._history_writer = None
         self._overlay_font_cache = None
+        self._overlay_widths = None
         notifier = self.__dict__.get("_connection_notifier")
         if notifier is not None:
             notifier.close()

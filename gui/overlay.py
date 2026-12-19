@@ -51,11 +51,20 @@ class OverlayMixin:
         avail = 520
         if getattr(self, "overlay_label", None) is not None and self.overlay_label.winfo_exists():
             avail = max(120, int(str(self.overlay_label.cget("wraplength"))))
+        # Canlı metin uzarken aynı satır adaylarını tekrar tekrar ölçme.
+        cached = getattr(self, "_overlay_widths", None)
+        if cached is None or cached[0] is not font:
+            cached = self._overlay_widths = (font, {})
+        widths = cached[1]
         lines: list[str] = []
         cur = ""
         for word in text.split():
             cand = f"{cur} {word}".strip()
-            if cur and font.measure(cand) > avail:
+            if cur and cand not in widths:
+                if len(widths) >= 256:
+                    widths.clear()
+                widths[cand] = font.measure(cand)
+            if cur and widths[cand] > avail:
                 lines.append(cur)
                 cur = word
             else:
@@ -133,6 +142,7 @@ class OverlayMixin:
             return
         previous = getattr(self, "overlay_click_through", False)
         self.overlay_click_through = not previous
+        self._overlay_last_pointer = None
         if not self._apply_overlay_click_through():
             self.overlay_click_through = previous
             return
@@ -194,10 +204,8 @@ class OverlayMixin:
         x, y = _clamp_to_bounds(cur_x, cur_y, width, height, bounds)
         self._place_overlay(x, y, width, height)
         pop.update_idletasks()
-        self.overlay_label.configure(
-            wraplength=max(120, width - 64),
-            text=self._overlay_tail(self._overlay_text) or "...",
-        )
+        self.overlay_label.configure(wraplength=max(120, width - 64))
+        self.overlay_label.configure(text=self._overlay_tail(self._overlay_text) or "...")
 
     def _set_overlay_controls_visible(self, visible: bool) -> None:
         if visible == self._overlay_controls_visible:
@@ -216,14 +224,14 @@ class OverlayMixin:
             hdr.place_forget()
             grip.place_forget()
 
-    def _sync_overlay_pointer(self) -> None:
+    def _sync_overlay_pointer(self, position=None) -> None:
         """Fare geçirgen olsa da global imleç konumundan hover durumunu güncelle."""
         pop = self._overlay
         hdr = getattr(self, "_overlay_hdr", None)
         grip = getattr(self, "_overlay_grip", None)
         if pop is None or hdr is None or grip is None or not pop.winfo_exists():
             return
-        pointer_x, pointer_y = pop.winfo_pointerxy()
+        pointer_x, pointer_y = position if position is not None else pop.winfo_pointerxy()
         rel_x = pointer_x - pop.winfo_rootx()
         rel_y = pointer_y - pop.winfo_rooty()
         width, height = pop.winfo_width(), pop.winfo_height()
@@ -250,7 +258,10 @@ class OverlayMixin:
         pop = self._overlay
         if pop is None or not pop.winfo_exists():
             return
-        self._sync_overlay_pointer()
+        position = pop.winfo_pointerxy()
+        if position != self._overlay_last_pointer:
+            self._overlay_last_pointer = position
+            self._sync_overlay_pointer(position)
         self._overlay_pointer_after_id = pop.after(50, self._poll_overlay_pointer)
 
     def _close_overlay(self) -> None:
@@ -262,6 +273,7 @@ class OverlayMixin:
             self._overlay_pointer_after_id = None
         pop.destroy()
         self._overlay = None
+        self._overlay_widths = None
         self._overlay_click_style = None
         self._overlay_controls_visible = False
         self._overlay_controls_interactive = False
@@ -281,6 +293,13 @@ class OverlayMixin:
         pop = deps.tk.Toplevel(self)
         pop.withdraw()
         self._overlay = pop
+        self._overlay_last_pointer = None
+
+        def invalidate_pointer(event):
+            if event.widget is pop:
+                self._overlay_last_pointer = None
+
+        pop.bind("<Configure>", invalidate_pointer, add="+")
         self._overlay_click_style = None
         self._overlay_controls_visible = False
         self._overlay_controls_interactive = False
@@ -327,8 +346,8 @@ class OverlayMixin:
         fminus.pack(side=tk.RIGHT, padx=(4, 0))
         fminus.bind("<Button-1>", lambda _e: self._adjust_overlay_font(-1))
         self._overlay_fminus = fminus
-        raw_text = self.trans.get("1.0", "end").strip()
-        self._overlay_text = next((line.strip() for line in reversed(raw_text.splitlines()) if line.strip()), "")
+        last = self.trans.search(r"\S", "end", stopindex="1.0", backwards=True, regexp=True)
+        self._overlay_text = self.trans.get(f"{last} linestart", f"{last} lineend").strip() if last else ""
         cur_text = self._overlay_text or "..."
 
         anchor, justify = self._overlay_text_layout()

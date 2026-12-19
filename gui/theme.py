@@ -132,23 +132,23 @@ def prepare_app_id() -> None:
         pass
 
 def apply_icon(win: tk.Tk) -> None:
-    has_ico = False
+    # Varsayılan ikon aynı Tk yorumlayıcısındaki yeni pencerelere de uygulanır.
+    if win.master is not None:
+        return
     if ICON_ICO.is_file():
         try:
             if os.name == "nt":
                 win.iconbitmap(default=str(ICON_ICO))
-                has_ico = True
-            else:
-                win.iconbitmap(str(ICON_ICO))
-                has_ico = True
+                win._ahenk_icon = ICON_ICO
+                return
+            win.iconbitmap(str(ICON_ICO))
         except tk.TclError:
             pass
     if ICON_PNG.is_file():
         try:
-            img = tk.PhotoImage(file=str(ICON_PNG))
+            img = tk.PhotoImage(master=win, file=str(ICON_PNG))
+            win.iconphoto(True, img)
             win._ahenk_icon = img
-            if not has_ico or os.name != "nt":
-                win.iconphoto(True, img)
         except tk.TclError:
             pass
 

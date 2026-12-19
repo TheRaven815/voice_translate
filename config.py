@@ -456,11 +456,11 @@ def load_dotenv() -> None:
         pass
 
 
-def resolve_api_key(explicit: str | None = None) -> str:
+def resolve_api_key(explicit: str | None = None, *, settings: Settings | None = None) -> str:
     if explicit is not None and explicit.strip():
         return explicit.strip()
     load_dotenv()
     env = os.environ.get("GEMINI_API_KEY", "").strip()
     if env:
         return env
-    return load().api_key.strip()
+    return (settings if settings is not None else load()).api_key.strip()

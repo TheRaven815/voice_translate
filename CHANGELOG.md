@@ -1,5 +1,21 @@
 # Sürüm Notları / Changelog
 
+## v0.8.1 — 2026-12-19
+
+### Türkçe
+
+- Gemini Live erişim testinde ve canlı çeviri başlatılırken `1007` hatasına yol açan geçersiz bağlam sıkıştırma ayarları kaldırıldı.
+- Ses ve çeviri bileşenleri ihtiyaç anında yüklenerek ana pencerenin açılışı hızlandırıldı.
+- Canlı metin güncellemeleri toplu işleniyor. Arama, uygulama seçimi, tema animasyonu ve altyazı çizimi hızlandırıldı.
+- Ses aygıtı taramaları ve konuşma geçmişi işlemleri arka planda yürütülerek arayüzdeki beklemeler azaltıldı.
+
+### English
+
+- Removed invalid context compression settings that caused error `1007` during Gemini Live access checks and translation startup.
+- Deferred audio and translation dependencies to speed up the initial window display.
+- Batched live transcript updates and sped up search, app selection, theme animation, and subtitle rendering.
+- Reduced UI stalls by running audio device scans and conversation history operations in the background.
+
 ## v0.8.0 — 2026-12-19
 
 ### Türkçe

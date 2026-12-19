@@ -12,9 +12,8 @@ from config import reset as reset_config, save_api_key
 from hotkeys import ShortcutError, parse_shortcut, shortcut_from_tk_event
 from i18n import get_ui_lang, set_ui_lang, t
 from languages import display_name, lang_code_to_name, src_code_to_name
-from logger import clear_history
 from source_mute import DUB_BACKGROUND
-from .theme import C, apply_icon
+from .theme import C
 from .widgets import CheckToggle, IconButton, LevelSlider
 
 
@@ -148,14 +147,17 @@ class SettingsDialogMixin:
         self._history_heard.clear()
         self._history_trans.clear()
         # Bekleyen yazma, temizlenen dosyayı yeniden oluşturmamalı.
-        self._wait_history_writes()
-        if clear_history():
+        self._history_request += 1
+        self._queue_history("clear")
+
+    def _history_clear_complete(self, success: bool) -> None:
+        if success:
             if self._history_status is not None and self._history_status.winfo_exists():
                 self._history_status.configure(text=t("history_cleared"), fg=C.live)
-            if self._history_win is not None and self._history_win.winfo_exists():
-                self._populate_history_window()
         elif self._history_status is not None and self._history_status.winfo_exists():
             self._history_status.configure(text=t("history_clear_failed"), fg=C.warn)
+        if self._history_win is not None and self._history_win.winfo_exists():
+            self._populate_history_window()
 
     def _refresh_dub_gain_label(self) -> None:
         label = getattr(self, "_dub_bg_pct_lbl", None)
@@ -478,7 +480,6 @@ class SettingsDialogMixin:
         pop.configure(bg=C.panel)
         pop.resizable(False, False)
         pop.transient(self)
-        apply_icon(pop)
         deps.dark_titlebar(pop, dark=(self._theme != "light"))
         pop.protocol("WM_DELETE_WINDOW", self._close_settings)
         pop.bind("<Escape>", lambda _e: self._close_settings())
@@ -797,7 +798,10 @@ class SettingsDialogMixin:
         )
         self._shortcut_status.pack(fill=tk.X, pady=(2, 0))
 
-        # -- Sekme 2: Ses, Sözlük & Geçmiş -------------------------------
+        self._build_translation_tab = lambda: self._build_translation_settings(tab_translation, _dialog_btn)
+        self._finish_settings_dialog(pop, main, footer, scroll, key_row, _dialog_btn)
+
+    def _build_translation_settings(self, tab_translation, _dialog_btn):
         self._settings_refs["audio_overlay_title"] = tk.Label(
             tab_translation,
             text=t("audio_overlay_section"),
@@ -931,6 +935,7 @@ class SettingsDialogMixin:
         )
         self._history_status.pack(fill=tk.X, pady=(4, 0))
 
+    def _finish_settings_dialog(self, pop, main, footer, scroll, key_row, _dialog_btn):
         btn_row = footer
 
         self._reset_btn = _dialog_btn(btn_row, t("reset_settings"), self._reset_settings)
@@ -992,6 +997,9 @@ class SettingsDialogMixin:
         frames = getattr(self, "_settings_tab_frames", {})
         if tab not in frames:
             return
+        if tab == "translation" and self._build_translation_tab is not None:
+            self._build_translation_tab()
+            self._build_translation_tab = None
         self._settings_active_tab = tab
         for key, frame in frames.items():
             if key != tab and frame.winfo_exists():
@@ -1137,7 +1145,6 @@ class SettingsDialogMixin:
             self._cfg = cfg
             self._theme = cfg.theme
             C.apply_theme(cfg.theme)
-            deps.dark_titlebar(self, dark=(cfg.theme != "light"))
             set_ui_lang(cfg.ui_lang)
             self.mute_shortcut = cfg.mute_shortcut
             self.start_stop_shortcut = cfg.start_stop_shortcut
@@ -1204,7 +1211,7 @@ class SettingsDialogMixin:
                 self.in_var.set("")
                 self.out_var.set("")
             try:
-                self.refresh_devices(async_scan=False)
+                self.refresh_devices(async_scan=True)
             except Exception as exc:
                 self._append(f"[uyarı] Aygıtlar yenilenemedi: {exc}\n")
             self._hotkeys_suspended = False
@@ -1247,6 +1254,7 @@ class SettingsDialogMixin:
         except tk.TclError:
             pass
         self._settings.destroy()
+        self._build_translation_tab = None
         self._settings = None
         self.key_entry = None
         self.mask_btn = None

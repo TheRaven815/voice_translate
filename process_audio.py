@@ -17,7 +17,10 @@ import time
 import uuid
 import weakref
 
-import numpy as np
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 _HRESULT = ct.c_int32
@@ -391,6 +394,8 @@ class ProcessRecorder:
 
     def record(self, numframes: int) -> np.ndarray:
         """Return ordered float32 frames; an idle source yields paced zeros."""
+        import numpy as np
+
         self._check_thread()
         if not self._started or self._closed:
             raise RuntimeError("ProcessRecorder is not open")

@@ -5,10 +5,7 @@ from __future__ import annotations
 import threading
 import warnings
 
-import numpy as np
-
 from devices import device_key
-from loop import SystemAudioLoop, open_capture_recorder
 
 
 class _InputPreviewMonitor:
@@ -27,6 +24,7 @@ class _InputPreviewMonitor:
         self._pending = None
         self._has_pending: bool = False
         self._stop = threading.Event()
+        self._changed = threading.Event()
         self._thread: threading.Thread | None = None
 
     def start(self) -> None:
@@ -40,6 +38,7 @@ class _InputPreviewMonitor:
 
     def shutdown(self) -> None:
         self._stop.set()
+        self._changed.set()
         thread = self._thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=0.25)
@@ -50,6 +49,9 @@ class _InputPreviewMonitor:
                 return
             self._pending = dev
             self._has_pending = True
+            self._changed.set()
+        if dev is not None and not self._stop.is_set():
+            self.start()
 
     def get_level(self) -> float:
         with self._lock:
@@ -70,13 +72,11 @@ class _InputPreviewMonitor:
             dev = self._pending
             self._pending = None
             self._has_pending = False
+            self._changed.clear()
             self._current = dev
             return dev, True
 
     def _run(self) -> None:
-        from audio import CAPTURE_RATE
-        from loop import CAPTURE_BUFFER_BLOCKS
-
         delay = 0.25
         while not self._stop.is_set():
             dev, changed = self._take_pending()
@@ -85,27 +85,26 @@ class _InputPreviewMonitor:
                     dev = self._current
                 if dev is None:
                     self._set_level(0.0)
-                    if self._stop.wait(0.1):
-                        break
+                    self._changed.wait()
                     continue
             elif dev is None:
                 self._set_level(0.0)
                 delay = 0.25
                 continue
             try:
-                self._inner(dev, CAPTURE_RATE, CAPTURE_BUFFER_BLOCKS)
+                self._inner(dev)
                 delay = 0.25
             except Exception:
                 self._set_level(0.0)
-                if self._stop.wait(min(delay, 2.0)):
-                    break
+                self._changed.wait(min(delay, 2.0))
                 delay = min(delay * 2.0, 2.0)
                 continue
             if self._stop.is_set():
                 break
 
-    def _inner(self, dev, samplerate: int, buffer_blocks: int) -> None:
-        from loop import ensure_discontinuity_suppressed
+    def _inner(self, dev) -> None:
+        import numpy as np
+        from loop import SystemAudioLoop, ensure_discontinuity_suppressed, open_capture_recorder
 
         try:
             ensure_discontinuity_suppressed()

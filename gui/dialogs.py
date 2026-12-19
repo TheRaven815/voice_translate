@@ -9,7 +9,6 @@ import tkinter as tk
 from devices import device_key, display_input_label
 from i18n import t
 from languages import display_name, lang_code_to_name, src_code_to_name
-from logger import load_recent_history
 from meta import APP_AUTHOR, APP_TITLE, __version__
 from updater import (
     UpdateCancelled,
@@ -20,7 +19,7 @@ from updater import (
     download_update,
     launch_update_helper,
 )
-from .theme import ABOUT_LOGO_PNG, C, apply_icon
+from .theme import ABOUT_LOGO_PNG, C
 from .widgets import AppPickerList, TranscriptSearchBar
 from .win32 import extract_exe_icon_png
 
@@ -58,7 +57,6 @@ class DialogsMixin:
         pop.configure(bg=C.panel)
         pop.resizable(False, False)
         pop.transient(self)
-        apply_icon(pop)
         deps.dark_titlebar(pop, dark=(self._theme != "light"))
         pop.protocol("WM_DELETE_WINDOW", self._close_application_picker)
         pop.bind("<Escape>", lambda _e: self._close_application_picker())
@@ -148,31 +146,16 @@ class DialogsMixin:
         if self._application_list is None:
             return
         self._application_picker_sources = list(sources)
-        self._application_list.delete(0, tk.END)
-        if not self._application_picker_sources:
-            self._application_list.insert(tk.END, t("application_picker_empty"))
-            self._application_list.configure(state=tk.DISABLED, fg=C.dim)
-            self._update_application_select_state()
-            return
-        self._application_list.configure(state=tk.NORMAL, fg=C.text)
+        rows = []
         for source in self._application_picker_sources:
             exe_path = getattr(source, "executable", "") or ""
             png_bytes = extract_exe_icon_png(exe_path) if exe_path else None
-            self._application_list.insert_with_icon(str(source.name), png_bytes)
+            rows.append((str(source.name), png_bytes))
+        self._application_list.replace_items(rows or [(t("application_picker_empty"), None)], enabled=bool(rows))
+        self._update_application_select_state()
 
     def _refresh_application_picker(self) -> None:
-        deps = self._deps()
-        try:
-            self._applications = deps.application_inputs()
-            physical = [source for source in self.inputs if not getattr(source, "is_application", False)]
-            self.inputs = physical + self._applications
-            self._fill_application_picker(self._applications)
-            if self._application_list is not None and self._applications:
-                self._application_list.selection_set(0)
-                self._application_list.activate(0)
-        except OSError as err:
-            self._append(f"[hata] {deps.format_user_error(err)}\n")
-        self._update_application_select_state()
+        self.refresh_devices(async_scan=True)
 
     def _update_application_select_state(self) -> None:
         if self._application_select_btn is None:
@@ -249,7 +232,7 @@ class DialogsMixin:
         self._download_fraction = frac
         pct = int(round(frac * 100))
         if hasattr(self, "timer_lbl"):
-            self.timer_lbl.configure(text=f"{pct}%")
+            self._set_timer_text(f"{pct}%")
         self._update_meter(frac, fill=C.warn)
 
     def _clear_download_progress(self) -> None:
@@ -257,7 +240,7 @@ class DialogsMixin:
         if hasattr(self, "timer_lbl") and not (
             self.worker is not None and self.worker.is_alive() and self.session_start_time
         ):
-            self.timer_lbl.configure(text="")
+            self._set_timer_text("")
         if hasattr(self, "meter"):
             self.meter.itemconfigure(self._meter_bar, fill=C.live)
 
@@ -426,7 +409,6 @@ class DialogsMixin:
         pop.configure(bg=C.panel)
         pop.resizable(False, False)
         pop.transient(self)
-        apply_icon(pop)
         deps.dark_titlebar(pop, dark=(self._theme != "light"))
         pop.protocol("WM_DELETE_WINDOW", self._close_about)
         for key in ("<Escape>", "<Return>", "<KP_Enter>", "<space>"):
@@ -587,7 +569,6 @@ class DialogsMixin:
         pop.configure(bg=C.panel)
         pop.resizable(True, True)
         pop.transient(parent)
-        apply_icon(pop)
         deps.dark_titlebar(pop, dark=(self._theme != "light"))
         pop.protocol("WM_DELETE_WINDOW", self._close_history)
         pop.bind("<Escape>", self._on_history_escape)
@@ -705,12 +686,17 @@ class DialogsMixin:
                 self._flush_history(time.time(), force=True)
             else:
                 self._flush_history(time.time())
-        self._wait_history_writes()
+        self._history_request += 1
+        self._queue_history("load", self._history_request, self.HISTORY_LIMIT)
+
+    def _show_history_records(self, records) -> None:
+        txt = self._history_text
+        if txt is None or not txt.winfo_exists():
+            return
         txt.delete("1.0", tk.END)
-        records = load_recent_history(limit=self.HISTORY_LIMIT)
         if not records:
-            txt.insert(tk.END, t("history_empty"), ("meta",))
-        for idx, rec in enumerate(records):
+            txt.insert(tk.END, t("history_empty" if records is not None else "history_load_failed"), ("meta",))
+        for idx, rec in enumerate(records or ()):
             if idx > 0:
                 txt.insert(tk.END, "\n")
             raw_ts = str(rec.get("timestamp", "")).replace("T", " ")
@@ -755,6 +741,7 @@ class DialogsMixin:
         return "break"
 
     def _close_history(self) -> None:
+        self._history_request += 1
         pop, self._history_win = self._history_win, None
         self._history_text = None
         self._history_find_bar = None

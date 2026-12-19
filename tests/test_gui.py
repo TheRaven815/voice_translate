@@ -65,12 +65,114 @@ def hide_test_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(tk.Toplevel, "__init__", hidden_toplevel_init)
 
 
+def test_gui_import_defers_audio_and_translation():
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-B", "-c", """
+import sys
+import gui.app
+heavy = {'soundcard', 'loop', 'numpy', 'google.genai'}
+assert not heavy.intersection(sys.modules), heavy.intersection(sys.modules)
+"""], check=True, timeout=30)
+
+
+def test_device_refresh_queries_names_in_worker_once(monkeypatch):
+    import threading
+
+    reads = []
+
+    class Device:
+        id = "one"
+        isloopback = True
+
+        @property
+        def name(self):
+            reads.append(threading.get_ident())
+            return "Output"
+
+    monkeypatch.setattr("gui.app.all_inputs", lambda: [Device()])
+    monkeypatch.setattr("gui.app.all_outputs", lambda: [Device()])
+    monkeypatch.setattr("gui.app.default_speaker", Device)
+    monkeypatch.setattr("gui.app.application_inputs", lambda: [])
+    app = App()
+    try:
+        monkeypatch.setattr(app._preview, "set_device", lambda _dev: None)
+        app._refresh_application_picker()
+        msg = app.log_queue.get(timeout=3)
+        assert msg[0] == "devices_scanned"
+        app._apply_devices(*msg[1:])
+        assert app._resolve_input_device().name == "Output"
+        assert app.outputs[0].name == "Output"
+        assert reads == [app._scan_thread.ident] * 3
+        assert threading.get_ident() not in reads
+    finally:
+        app.destroy()
+
+
+def test_theme_switch_reuses_frames_and_canvas_item():
+    app = App()
+    try:
+        switch = app.theme_btn
+        original = switch._image
+        items = switch.find_all()
+        switch._draw(hover=True)
+        assert switch._image is not original
+        switch._draw()
+        assert switch._image is original
+        assert switch.find_all() == items
+        for i in range(40):
+            switch._pos = i / 40
+            switch._draw()
+        assert len(switch._frames) <= 32
+    finally:
+        app.destroy()
+
+
+def test_live_batch_preserves_order_and_coalesces_paint_and_find(monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(App, "refresh_devices", lambda self, async_scan=True: None)
+    app = App()
+    try:
+        app.PUMP_BATCH = 4
+        app.PUMP_BUDGET_S = 5
+        app._toggle_find_bar()
+        bar = app._find_bar
+        bar.query_var.set("-test")
+        paint = Mock(wraps=app._write_pane)
+        search = Mock(wraps=bar.refresh)
+        monkeypatch.setattr(app, "_write_pane", paint)
+        monkeypatch.setattr(bar, "refresh", search)
+        for part in ["-te", "st ", "-te", "st", " -test"]:
+            app.log_queue.put(("trans", part))
+        app.log_queue.put(("trans_end",))
+        app._pump_log()
+        assert app.log_queue.qsize() == 2
+        assert paint.call_count == 1
+        timer = bar._refresh_id
+        assert timer is not None
+        app._pump_log()
+        assert paint.call_count == 2
+        assert app.trans.get("1.0", "end-1c") == "-test -test -test\n"
+        assert app.transcript_items[-1].text == "-test -test -test"
+        assert bar._refresh_id == timer and not search.called
+        bar.next_match()
+        assert search.call_count == 1 and bar._refresh_id is None
+        assert bar.count_lbl.cget("text") == "2/3"
+        app._write_pane(app.trans, "-test")
+        bar.close()
+        assert bar._refresh_id is None
+    finally:
+        app.destroy()
+
+
 def test_app_name_version_and_about():
     app = App()
     try:
         assert app.title() == APP_TITLE == "Ahenk"
         assert app.brand["text"] == "Ahenk"
-        assert app.version_lbl["text"] == "v0.8.0"
+        assert app.version_lbl["text"] == "v0.8.1"
         assert ICON_ICO.is_file()
         assert ICON_PNG.is_file()
         assert ABOUT_LOGO_PNG.is_file()
@@ -81,7 +183,7 @@ def test_app_name_version_and_about():
         assert app._about is not None
         assert app._about.title() == "Hakkında"
         assert app.about_name["text"] == "Ahenk"
-        assert app.about_version["text"] == "v0.8.0"
+        assert app.about_version["text"] == "v0.8.1"
         assert app.about_author["text"] == APP_AUTHOR == "Enes Eliağır"
         assert app.about_update_status["text"] == "Kaynak kod modu"
         assert app.about_update_btn["text"] == "Güncellemeleri denetle"
@@ -633,7 +735,7 @@ def test_worker_run_retries_on_error_and_logs(monkeypatch):
 
         app.loop_obj = FailingLoop()
         app._loop_kwargs = {}
-        monkeypatch.setattr("gui.app.SystemAudioLoop", FailingLoop)
+        monkeypatch.setattr("gui.app._create_audio_loop", FailingLoop)
         app._run()
 
         messages = []
@@ -702,6 +804,14 @@ def test_api_key_test_checks_live_access_and_reports_denial(monkeypatch):
         app.destroy()
 
 
+def _drain_messages(app):
+    for _ in range(100):
+        app._pump_log()
+        if app.log_queue.empty():
+            return
+    pytest.fail("Arayüz kuyruğu boşalmadı")
+
+
 def test_permanent_live_access_error_is_not_retried(monkeypatch):
     app = App()
     try:
@@ -718,9 +828,9 @@ def test_permanent_live_access_error_is_not_retried(monkeypatch):
 
         app.loop_obj = DeniedLoop()
         app._loop_kwargs = {}
-        monkeypatch.setattr("gui.app.SystemAudioLoop", DeniedLoop)
+        monkeypatch.setattr("gui.app._create_audio_loop", DeniedLoop)
         app._run()
-        app._pump_log()
+        _drain_messages(app)
 
         assert attempts == 1
         assert app.status.cget("text") == "Hata"
@@ -752,7 +862,7 @@ def test_stop_during_retry_breaks_worker(monkeypatch):
             m.request_stop = m._user_stop.set
             return m
 
-        monkeypatch.setattr("gui.app.SystemAudioLoop", mock_loop)
+        monkeypatch.setattr("gui.app._create_audio_loop", mock_loop)
         app.start()
         time.sleep(0.05)
         app.stop()
@@ -1467,12 +1577,12 @@ def test_h12_device_refresh_preserves_current_selection():
         ins = [dev1, dev2]
         outs = [dev1, dev2]
 
-        app._apply_devices(ins, outs, stopping=False)
+        app._apply_devices(ins, outs)
         # Kullanıcı 2. aygıtı seçti
         app.in_var.set("[Sistem] Hoparlör 2")
 
         # Aygıtlar tekrar yenilendi
-        app._apply_devices(ins, outs, stopping=False)
+        app._apply_devices(ins, outs)
 
         # Seçim 1. aygıta veya config'e sıfırlanmamalı, kullanıcının seçtiği 2. aygıt kalmalı
         assert app.in_var.get() == "[Sistem] Hoparlör 2"
@@ -1502,10 +1612,10 @@ def test_application_input_tracks_executable_and_never_falls_back():
         app.in_var.set("[Uygulama] browser.exe")
         app._input_application_path = path
 
-        app._apply_devices([system, restarted], [system], stopping=False)
+        app._apply_devices([system, restarted], [system])
         assert app._resolve_input_device() is restarted
 
-        app._apply_devices([system], [system], stopping=False)
+        app._apply_devices([system], [system])
         assert app.in_var.get().startswith("[Uygulama] browser.exe")
         assert "yeniden seçin" in app.in_var.get()
         assert app._resolve_input_device() is None
@@ -1533,7 +1643,7 @@ def test_application_inputs_are_chosen_from_compact_picker():
             is_application=True, isloopback=False,
         )
 
-        app._apply_devices([system, browser, meeting], [system], stopping=False)
+        app._apply_devices([system, browser, meeting], [system])
 
         assert app.in_box["values"] == ("[Sistem] Hoparlör", t("application_picker"))
         app.in_var.set(t("application_picker"))
@@ -1587,7 +1697,7 @@ def test_r03_background_scans_routed_through_queue_without_direct_after(monkeypa
         monkeypatch.setattr("gui.app.all_outputs", lambda: [dev1])
 
         # async_scan=False ile veya kuyruğa mesaj atarak test
-        app.log_queue.put(("devices_scanned", [dev1], [dev1], False))
+        app.log_queue.put(("devices_scanned", [dev1], [dev1], dev1.name))
         app._pump_log()
         assert len(app.inputs) == 1
         assert app.inputs[0].name == "Dev1"
@@ -1671,7 +1781,7 @@ def test_input_hotswap_calls_swap_without_restart(monkeypatch):
         from types import SimpleNamespace
         dev1 = SimpleNamespace(id="1", name="Hoparlör 1", isloopback=True)
         dev2 = SimpleNamespace(id="2", name="Hoparlör 2", isloopback=True)
-        app._apply_devices([dev1, dev2], [dev1, dev2], stopping=False)
+        app._apply_devices([dev1, dev2], [dev1, dev2])
         app.in_var.set("[Sistem] Hoparlör 1")
 
         calls = []
@@ -2203,6 +2313,7 @@ def test_settings_tabs_fixed_volume_opacity_glossary_and_overlay_wheel(monkeypat
     try:
         app._open_settings()
         assert set(app._settings_tab_btns) == {"general", "translation"}
+        assert app._glossary_text is None
         assert app._pause_shortcut_var.get() == "Ctrl+Space"
         app._switch_settings_tab("translation")
         app.update()
@@ -2234,6 +2345,10 @@ def test_settings_tabs_fixed_volume_opacity_glossary_and_overlay_wheel(monkeypat
         app.key_var.set("sk-glossary")
         app._glossary_text.delete("1.0", tk.END)
         app._glossary_text.insert("1.0", "Ahenk: Ahenk\nCUDA: CUDA")
+        glossary = app._glossary_text
+        app._switch_settings_tab("general")
+        app._switch_settings_tab("translation")
+        assert app._glossary_text is glossary
         app._save_settings()
         assert config.load().glossary == "Ahenk: Ahenk\nCUDA: CUDA"
 
@@ -2242,7 +2357,7 @@ def test_settings_tabs_fixed_volume_opacity_glossary_and_overlay_wheel(monkeypat
         app.in_box["values"] = ["[Mikrofon] Mic 1"]
         app.in_var.set("[Mikrofon] Mic 1")
         app.out_var.set(NONE_OUTPUT)
-        monkeypatch.setattr("gui.app.SystemAudioLoop", lambda **kw: DummyLoop(**kw))
+        monkeypatch.setattr("gui.app._create_audio_loop", lambda **kw: DummyLoop(**kw))
         monkeypatch.setattr("gui.app.threading.Thread", lambda **kw: SimpleNamespace(start=lambda: None, is_alive=lambda: False))
         app.start()
         assert captured_kwargs["volume"] == pytest.approx(1.0)
@@ -2251,10 +2366,22 @@ def test_settings_tabs_fixed_volume_opacity_glossary_and_overlay_wheel(monkeypat
         app.destroy()
 
 
+def _wait_for_history(app, expected):
+    import time
+
+    deadline = time.monotonic() + 3
+    while expected not in app._history_text.get("1.0", "end"):
+        assert time.monotonic() < deadline, "Geçmiş penceresi güncellenmedi"
+        app.update()
+        time.sleep(0.005)
+
+
 def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
     import logger
 
     monkeypatch.setattr(logger, "config_dir", lambda: tmp_path)
+    monkeypatch.setattr(App, "refresh_devices", lambda self, async_scan=True: None)
+    monkeypatch.setattr(App, "PUMP_BATCH", 2)
     monkeypatch.setattr("gui.app.messagebox.askyesno", lambda *_a, **_k: True)
 
     app = App()
@@ -2265,8 +2392,8 @@ def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
         app.log_queue.put(("heard_end",))
         app.log_queue.put(("trans", "Kaydedilmemeli"))
         app.log_queue.put(("__stopped__", app._session_id))
-        app._pump_log()
-        app._wait_history_writes()
+        _drain_messages(app)
+        app._history_write_q.join()
         assert logger.load_recent_history(limit=10) == []
 
         # Ayarlardan konuşma geçmişi kaydını aç
@@ -2287,12 +2414,12 @@ def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
         app.log_queue.put(("trans", "İkinci Türkçe cümle"))
         app.log_queue.put(("trans_end",))
         # Çeviri önce gelirse kaynak metni bekle.
-        app._pump_log()
+        _drain_messages(app)
         app.log_queue.put(("heard", "Second English sentence"))
         app.log_queue.put(("heard_end",))
         app.log_queue.put(("trans", "Kaynak metni olmayan kayıt"))
         app.log_queue.put(("__stopped__", app._session_id))
-        app._pump_log()
+        _drain_messages(app)
 
         # Çok parçalı duyulan metin tek çeviri ile kapatıldığında birleşmeli
         app.log_queue.put(("heard", "Part one."))
@@ -2301,11 +2428,11 @@ def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
         app.log_queue.put(("heard_end",))
         app.log_queue.put(("trans", "Birleşik çeviri"))
         app.log_queue.put(("__stopped__", app._session_id))
-        app._pump_log()
+        _drain_messages(app)
 
         # Manuel _history_write_q.join() olmadan _open_history bekleyen kayıtları boşaltıp göstermeli
         app._open_history()
-        app.update()
+        _wait_for_history(app, "Birleşik çeviri")
 
         records = logger.load_recent_history(limit=10)
         assert len(records) == 4
@@ -2330,11 +2457,11 @@ def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
         # Eşleşmeyi bekleyen çeviri varken kaydı kapatmak bekleyen kaydı düşürmemeli
         app.log_queue.put(("trans", "Kapatmadan önce bekleyen"))
         app.log_queue.put(("trans_end",))
-        app._pump_log()
+        _drain_messages(app)
         app._save_history_toggle.invoke()
         assert app.save_history is False
         assert config.load().save_history is False
-        app._wait_history_writes()
+        app._history_write_q.join()
         assert len(logger.load_recent_history(limit=10)) == 5
 
         # Kayıt kapalıyken yeni cümleler yazılmamalı
@@ -2342,12 +2469,13 @@ def test_history_pairing_viewer_toggle_and_clear(tmp_path, monkeypatch):
         app.log_queue.put(("heard_end",))
         app.log_queue.put(("trans", "Kaydedilmeyecek çeviri"))
         app.log_queue.put(("trans_end",))
-        app._pump_log()
-        app._wait_history_writes()
+        _drain_messages(app)
+        app._history_write_q.join()
         assert len(logger.load_recent_history(limit=10)) == 5
 
         # Geçmişi temizle hem dosyayı siler hem açık pencereyi yeniler
         app._clear_history_action()
+        _wait_for_history(app, "Henüz kayıtlı")
         assert logger.load_recent_history(limit=10) == []
         assert "Henüz kayıtlı" in app._history_text.get("1.0", "end")
     finally:
@@ -2604,7 +2732,7 @@ def test_r01_pause_resume_ptt_dub_release_and_reconnect(monkeypatch):
 
         created_loops = []
         monkeypatch.setattr(
-            "gui.app.SystemAudioLoop",
+            "gui.app._create_audio_loop",
             lambda **kw: created_loops.append(FakeLoop(**kw)) or created_loops[-1],
         )
         monkeypatch.setattr(
@@ -2728,6 +2856,7 @@ def test_r04_ctrl_f_find_bar_in_main_and_history(tmp_path, monkeypatch):
         app._toggle_history_find_bar()
         assert app._history_find_bar.is_open is True
         app._history_find_bar.query_var.set("beta")
+        _wait_for_history(app, "Alpha beta")
         assert app._history_find_bar.count_lbl.cget("text") == "1/3"
         assert len(app._history_text.tag_ranges("search_hit")) == 6
 

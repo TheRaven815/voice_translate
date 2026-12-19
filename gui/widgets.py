@@ -390,6 +390,32 @@ class IconButton(tk.Canvas):
         self.create_line(7.6, 12.7, 13.2, 12.7, fill=fg, width=1.5, capstyle=tk.ROUND)
 
 
+_SUN_RAYS = tuple(
+    (4.1 * math.cos(a), 4.1 * math.sin(a), 6.1 * math.cos(a), 6.1 * math.sin(a))
+    for a in (math.radians(i * 45) for i in range(8))
+)
+
+
+@functools.lru_cache(maxsize=2048)
+def _sun_coverage(x: float, y: float, cx: float, cy: float) -> float:
+    sun = _circle_coverage(x, y, cx, cy, 2.35)
+    for x1, y1, x2, y2 in _SUN_RAYS:
+        sun = max(sun, _capsule_coverage(x, y, cx + x1, cy + y1, cx + x2, cy + y2, 0.6))
+    return sun
+
+
+@functools.lru_cache(maxsize=4)
+def _switch_track(w, h, bg, line, track):
+    pixels = []
+    for py in range(h):
+        for px in range(w):
+            x, y = px + 0.5, py + 0.5
+            outer = _rounded_rect_coverage(x, y, 1, 1, w - 1, h - 1, 11)
+            inner = _rounded_rect_coverage(x, y, 2, 2, w - 2, h - 2, 10)
+            pixels.append(_blend_rgb(_blend_rgb(bg, line, outer), track, inner))
+    return pixels
+
+
 class ThemeSwitch(tk.Canvas):
     """Kenar yumuşatmalı güneş/ay tema anahtarı."""
 
@@ -412,6 +438,8 @@ class ThemeSwitch(tk.Canvas):
         self._command = command
         self._anim_after: str | None = None
         self._image: tk.PhotoImage | None = None
+        self._frames: dict[tuple, tk.PhotoImage] = {}
+        self._image_id = self.create_image(0, 0, anchor=tk.NW)
         # 0.0 = koyu (top solda), 1.0 = açık (top sağda)
         self._pos = 1.0 if C.current == "light" else 0.0
         self.bind("<Button-1>", lambda _e: self._command())
@@ -480,15 +508,23 @@ class ThemeSwitch(tk.Canvas):
                 pass
             self._anim_after = None
         self._image = None
+        self._frames.clear()
         super().destroy()
 
-    _blend = staticmethod(_blend_rgb)
-    _circle_coverage = staticmethod(_circle_coverage)
-    _rounded_rect_coverage = staticmethod(_rounded_rect_coverage)
-    _capsule_coverage = staticmethod(_capsule_coverage)
-
     def _draw(self, hover: bool = False) -> None:
-        self.delete("all")
+        key = (C.current, self._bg, round(self._pos, 6), hover)
+        image = self._frames.get(key)
+        if image is None:
+            image = self._render(hover)
+            # Hızlı yön değişiminde ara karelerin sınırsız birikmesini önle.
+            if len(self._frames) >= 32:
+                self._frames.pop(next(iter(self._frames)))
+            self._frames[key] = image
+        if image is not self._image:
+            self.itemconfigure(self._image_id, image=image)
+            self._image = image
+
+    def _render(self, hover: bool) -> tk.PhotoImage:
         w, h = self.W, self.H
         track = mix(C.hover, C.text, 0.10 if hover else 0.03)
         colors = {
@@ -504,49 +540,29 @@ class ThemeSwitch(tk.Canvas):
         cx = x_min + (x_max - x_min) * self._pos
         cy = h / 2
         moon_alpha, sun_alpha = 1.0 - self._pos, self._pos
-        rows: list[str] = []
+        base = _switch_track(w, h, colors["bg"], colors["line"], colors["track"])
+        rows = bytearray()
 
         for py in range(h):
-            row: list[str] = []
+            rows.append(0)
             y = py + 0.5
             for px in range(w):
                 x = px + 0.5
-                color = colors["bg"]
-                outer = self._rounded_rect_coverage(x, y, 1.0, 1.0, w - 1.0, h - 1.0, 11.0)
-                color = self._blend(color, colors["line"], outer)
-                inner = self._rounded_rect_coverage(x, y, 2.0, 2.0, w - 2.0, h - 2.0, 10.0)
-                color = self._blend(color, colors["track"], inner)
-                shadow = self._circle_coverage(x, y, cx, cy + 0.8, knob_r + 0.4)
-                color = self._blend(color, colors["shadow"], shadow * (0.12 if C.current == "light" else 0.22))
-                knob = self._circle_coverage(x, y, cx, cy, knob_r)
-                color = self._blend(color, colors["knob"], knob)
-
-                moon_outer = self._circle_coverage(x, y, cx - 0.4, cy, 5.0)
-                moon_bite = self._circle_coverage(x, y, cx + 2.1, cy - 1.4, 4.5)
-                moon = moon_outer * (1.0 - moon_bite) * moon_alpha
-                color = self._blend(color, colors["glyph"], moon)
-
-                sun = self._circle_coverage(x, y, cx, cy, 2.35)
-                for i in range(8):
-                    angle = math.radians(i * 45.0)
-                    ray = self._capsule_coverage(
-                        x,
-                        y,
-                        cx + 4.1 * math.cos(angle),
-                        cy + 4.1 * math.sin(angle),
-                        cx + 6.1 * math.cos(angle),
-                        cy + 6.1 * math.sin(angle),
-                        0.6,
-                    )
-                    sun = max(sun, ray)
-                color = self._blend(color, colors["glyph"], sun * sun_alpha)
-                row.append(f"#{color[0]:02x}{color[1]:02x}{color[2]:02x}")
-            rows.append("{" + " ".join(row) + "}")
-
-        image = tk.PhotoImage(master=self, width=w, height=h)
-        image.put(" ".join(rows))
-        self._image = image
-        self.create_image(0, 0, image=image, anchor=tk.NW)
+                color = base[py * w + px]
+                dx, dy = abs(x - cx), abs(y - cy)
+                if dx <= 9.4 and dy <= 10.2:
+                    shadow = _circle_coverage(x, y, cx, cy + 0.8, knob_r + 0.4)
+                    color = _blend_rgb(color, colors["shadow"], shadow * (0.12 if C.current == "light" else 0.22))
+                    color = _blend_rgb(color, colors["knob"], _circle_coverage(x, y, cx, cy, knob_r))
+                if moon_alpha and dx < 6 and dy < 6:
+                    outer = _circle_coverage(x, y, cx - 0.4, cy, 5.0)
+                    bite = _circle_coverage(x, y, cx + 2.1, cy - 1.4, 4.5)
+                    color = _blend_rgb(color, colors["glyph"], outer * (1.0 - bite) * moon_alpha)
+                if sun_alpha and dx < 7.2 and dy < 7.2:
+                    sun = _sun_coverage(x, y, cx, cy)
+                    color = _blend_rgb(color, colors["glyph"], sun * sun_alpha)
+                rows.extend(color)
+        return tk.PhotoImage(master=self, data=_encode_rgb_png_b64(w, h, bytes(rows)))
 
 
 class Select(tk.Frame):
@@ -558,6 +574,8 @@ class Select(tk.Frame):
         super().__init__(master, bg=C.line, highlightthickness=1, highlightbackground=C.line, highlightcolor=C.fill, bd=0, takefocus=1)
         self.var = textvariable
         self._values = list(values)
+        self._popup_width: int | None = None
+        self._folded_values: list[str] | None = None
         self._state = "readonly"
         self._font = font
         self._top_bindings: list[tuple[tk.Misc, str, str]] = []
@@ -606,7 +624,7 @@ class Select(tk.Frame):
 
     def __setitem__(self, key, value):
         if key == "values":
-            self._values = list(value)
+            self.configure(values=value)
             return
         if key == "state":
             self.configure(state=value)
@@ -624,7 +642,11 @@ class Select(tk.Frame):
         if isinstance(cnf, dict):
             kw = {**cnf, **kw}
         if "values" in kw:
-            self._values = list(kw.pop("values"))
+            values = list(kw.pop("values"))
+            if values != self._values:
+                self._values = values
+                self._popup_width = None
+                self._folded_values = None
         if "state" in kw:
             self._state = kw.pop("state")
             off = self._state == "disabled"
@@ -739,7 +761,9 @@ class Select(tk.Frame):
 
         n = len(self._values)
         cur = self._highlight_idx if self._pop is not None else self.current()
-        folded = [self._fold_search(str(v)) for v in self._values]
+        if self._folded_values is None:
+            self._folded_values = [self._fold_search(str(v)) for v in self._values]
+        folded = self._folded_values
 
         match_idx: int | None = None
         if self._type_buf == ch:
@@ -868,7 +892,9 @@ class Select(tk.Frame):
                 row.bind("<MouseWheel>", _wheel)
         x = self.winfo_rootx()
         y = (btn_y - (row_h * visible + 2) + 1) if open_above else (btn_y + btn_h - 1)
-        text_w = max((font_obj.measure(str(v)) for v in self._values), default=0) + 24 + (12 if needs_scroll else 0)
+        if self._popup_width is None:
+            self._popup_width = max((font_obj.measure(str(v)) for v in self._values), default=0)
+        text_w = self._popup_width + 24 + (12 if needs_scroll else 0)
         w = max(self.winfo_width(), text_w)
         screen_w = self.winfo_screenwidth()
         if screen_w > 0 and x + w > screen_w and self.winfo_rootx() >= 0:
@@ -977,6 +1003,11 @@ class Select(tk.Frame):
                 break
             w = parent
         return False
+
+    def destroy(self):
+        self._close()
+        self.var = None
+        super().destroy()
 
     def _close(self):
         self._type_buf = ""
@@ -1199,6 +1230,7 @@ class CheckToggle(tk.Frame):
             pass
         self._image = None
         self._render_key = None
+        self._var = None
         super().destroy()
 
     def invoke(self):
@@ -1354,6 +1386,7 @@ class LevelSlider(tk.Canvas):
             pass
         self._image = None
         self._render_key = None
+        self._var = None
         super().destroy()
 
     def track_color(self) -> str:
@@ -1526,6 +1559,7 @@ class TranscriptSearchBar(tk.Frame):
         self._on_hide = on_hide
         self._font = font
         self.is_open = False
+        self._refresh_id: str | None = None
         self.matches: list[tuple[tk.Text, str, str]] = []
         self.current_index = -1
 
@@ -1602,7 +1636,7 @@ class TranscriptSearchBar(tk.Frame):
         self._entry_edge.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         self.query_var = tk.StringVar(master=self, value="")
-        self._search_count_var = tk.IntVar(master=self, value=0)
+        self._search_count_var = tk.Variable(master=self)
         self.entry = tk.Entry(
             self._entry_edge,
             textvariable=self.query_var,
@@ -1631,6 +1665,7 @@ class TranscriptSearchBar(tk.Frame):
         self._next_tip = next_tip
 
     def destroy(self):
+        self._cancel_refresh()
         try:
             self.query_var.trace_remove("write", self._trace)
         except (tk.TclError, ValueError):
@@ -1682,6 +1717,7 @@ class TranscriptSearchBar(tk.Frame):
         if not self.is_open:
             return "break"
         self.is_open = False
+        self._cancel_refresh()
         self.clear_highlights()
         if self._on_hide is not None:
             self._on_hide()
@@ -1707,7 +1743,21 @@ class TranscriptSearchBar(tk.Frame):
         except tk.TclError:
             pass
 
+    def schedule_refresh(self) -> None:
+        if self._refresh_id is None and self.is_open and self.query_var.get():
+            self._refresh_id = self.after(75, self._refresh_live)
+
+    def _refresh_live(self) -> None:
+        self._refresh_id = None
+        self.refresh(scroll=False, preserve_index=True)
+
+    def _cancel_refresh(self) -> None:
+        if self._refresh_id is not None:
+            self.after_cancel(self._refresh_id)
+            self._refresh_id = None
+
     def refresh(self, *, scroll: bool = True, preserve_index: bool = False) -> None:
+        self._cancel_refresh()
         if not self.is_open or self.query_var is None:
             return
         query = self.query_var.get()
@@ -1723,18 +1773,23 @@ class TranscriptSearchBar(tk.Frame):
             return
         prev_idx = self.current_index
         found: list[tuple[tk.Text, str, str]] = []
-        count_var = self._search_count_var
+        count_var = str(self._search_count_var)
         for w in targets:
-            pos = "1.0"
-            while True:
-                idx = w.search(query, pos, stopindex="end-1c", nocase=True, count=count_var)
-                if not idx:
-                    break
-                mlen = max(1, int(count_var.get() if count_var is not None else len(query)) or len(query))
-                end_idx = f"{idx}+{mlen}c"
-                w.tag_add("search_hit", idx, end_idx)
-                found.append((w, idx, end_idx))
-                pos = end_idx
+            # Tk'nin -all seçeneğiyle tüm konumları ve gerçek eşleşme
+            # uzunluklarını tek seferde al. '--' tireyle başlayan sorguları korur.
+            indices = w.tk.splitlist(w.tk.call(
+                w._w, "search", "-all", "-nocase", "-count", count_var, "--", query, "1.0", "end-1c"
+            ))
+            if not indices:
+                continue
+            lengths = w.tk.splitlist(w.tk.getvar(count_var))
+            ranges = []
+            for idx, length in zip(indices, lengths):
+                start = str(idx)
+                end = f"{start}+{max(1, int(length))}c"
+                found.append((w, start, end))
+                ranges.extend((start, end))
+            w.tag_add("search_hit", *ranges)
         self.matches = found
         if not found:
             self.current_index = -1
@@ -1762,12 +1817,16 @@ class TranscriptSearchBar(tk.Frame):
             w.see(start_idx)
 
     def next_match(self, _event=None) -> str:
+        if self._refresh_id is not None:
+            self.refresh(scroll=False, preserve_index=True)
         if self.matches:
             self.current_index = (self.current_index + 1) % len(self.matches)
             self._apply_current(scroll=True)
         return "break"
 
     def prev_match(self, _event=None) -> str:
+        if self._refresh_id is not None:
+            self.refresh(scroll=False, preserve_index=True)
         if self.matches:
             self.current_index = (self.current_index - 1) % len(self.matches)
             self._apply_current(scroll=True)
@@ -1834,7 +1893,6 @@ class AppPickerList(tk.Frame):
         self._visible_rows = max(1, int(height))
         self._state = tk.NORMAL
         self._items: list[tuple[str, tk.PhotoImage | None]] = []
-        self._icon_refs: list[tk.PhotoImage] = []
         self._selected: int = -1
         self._active: int = 0
         self._hover: int = -1
@@ -1905,24 +1963,33 @@ class AppPickerList(tk.Frame):
     def icon_count(self) -> int:
         return sum(1 for _label, img in self._items if img is not None)
 
+    def destroy(self):
+        self._items.clear()
+        super().destroy()
+
     def insert(self, index, *elements, icon: tk.PhotoImage | None = None) -> None:
         pos = min(len(self._items), max(0, self._resolve_index(index)))
-        if icon is not None:
-            self._icon_refs.append(icon)
         for offset, elem in enumerate(elements):
             self._items.insert(pos + offset, (str(elem), icon if offset == 0 else None))
         self._sync_height_and_scroll()
         self._redraw()
 
-    def insert_with_icon(self, text: str, png_bytes: bytes | None = None) -> None:
-        icon_img: tk.PhotoImage | None = None
+    def _icon(self, png_bytes: bytes | None) -> tk.PhotoImage | None:
         if png_bytes:
             try:
                 encoded = base64.b64encode(png_bytes).decode("ascii")
-                icon_img = tk.PhotoImage(master=self, data=encoded)
+                return tk.PhotoImage(master=self, data=encoded)
             except tk.TclError:
-                icon_img = None
-        self.insert(tk.END, text, icon=icon_img)
+                pass
+        return None
+
+    def replace_items(self, rows, *, enabled: bool) -> None:
+        self._items = [(label, self._icon(data)) for label, data in rows]
+        self._selected = self._hover = -1
+        self._active = 0
+        self._sync_height_and_scroll()
+        self._canvas.yview_moveto(0)
+        self.configure(state=tk.NORMAL if enabled else tk.DISABLED, fg=C.text if enabled else C.dim)
 
     def delete(self, first, last=None) -> None:
         if not self._items:
@@ -1935,7 +2002,6 @@ class AppPickerList(tk.Frame):
             end = len(self._items) if (last == tk.END or str(last) == "end") else self._resolve_index(last) + 1
             del self._items[start:max(start, end)]
         if not self._items:
-            self._icon_refs.clear()
             self._selected = -1
             self._hover = -1
             self._active = 0
@@ -2036,7 +2102,7 @@ class AppPickerList(tk.Frame):
             hovered = self._state != tk.DISABLED and idx == self._hover
             row_bg = self._select_bg if selected else (C.hover if hovered else self._bg)
             row_fg = self._select_fg if selected else (C.dim if self._state == tk.DISABLED else self._fg)
-            self._canvas.create_rectangle(0, y0, w, y1, fill=row_bg, outline="")
+            self._canvas.create_rectangle(0, y0, w, y1, fill=row_bg, outline="", tags=(f"bg{idx}",))
             cy = (y0 + y1) // 2
             if icon is not None:
                 self._canvas.create_image(17, cy, image=icon, anchor="center")
@@ -2101,14 +2167,19 @@ class AppPickerList(tk.Frame):
         if self._state == tk.DISABLED:
             return
         idx = self._row_at_event(event)
-        if idx != self._hover:
-            self._hover = idx
-            self._redraw()
+        self._set_hover_row(idx)
+
+    def _set_hover_row(self, idx: int) -> None:
+        if idx == self._hover:
+            return
+        if self._hover >= 0 and self._hover != self._selected:
+            self._canvas.itemconfigure(f"bg{self._hover}", fill=self._bg)
+        self._hover = idx
+        if idx >= 0 and idx != self._selected:
+            self._canvas.itemconfigure(f"bg{idx}", fill=C.hover)
 
     def _on_leave(self, _event) -> None:
-        if self._hover != -1:
-            self._hover = -1
-            self._redraw()
+        self._set_hover_row(-1)
 
     def _on_wheel(self, event):
         if len(self._items) > self._visible_rows:

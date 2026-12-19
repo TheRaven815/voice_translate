@@ -110,7 +110,7 @@ def run_worker(monkeypatch, outcomes, *, stop_during_wait=False, stable=False, e
         return stopping.is_set()
 
     monkeypatch.setattr(stopping, "wait", wait)
-    monkeypatch.setattr("gui.app.SystemAudioLoop", FakeLoop)
+    monkeypatch.setattr("gui.app._create_audio_loop", FakeLoop)
     monkeypatch.setattr("gui.app.log_exception", lambda *_: None)
     first = FakeLoop(source_mic="current input", output_speaker="current output", volume=0.5,
                      muted=True, vad_threshold=0.01, is_paused=True, _dub_exclude=True)

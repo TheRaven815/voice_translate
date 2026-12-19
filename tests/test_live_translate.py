@@ -82,6 +82,14 @@ def test_build_config_matches_installed_sdk(monkeypatch):
     assert not auto.input_audio_transcription.language_codes
 
 
+def test_live_translate_leaves_context_compression_to_server():
+    # Ayarlardaki erişim testi ve canlı çeviri aynı oturum ayarını kullanmalı.
+    probe = build_config(None, "tr")
+    live = SystemAudioLoop("en", "tr", None, "dummy_key").config
+    assert probe.context_window_compression is None
+    assert live.context_window_compression is None
+
+
 def test_merge_transcript_joins_deltas_and_cumulative():
     full, delta = merge_transcript("", "Onlar da dedi")
     assert delta == "Onlar da dedi"
@@ -456,7 +464,7 @@ def test_stop_prevents_audio_start_during_connection(monkeypatch, stop_at, conso
 
         client = _stub_client(session)
         client.aio.live.connect = lambda **kwargs: DelayedConnect(session)
-        monkeypatch.setattr("loop.genai.Client", lambda **kwargs: client)
+        monkeypatch.setattr("google.genai.Client", lambda **kwargs: client)
         loop_obj = SystemAudioLoop(
             "en", "tr", FakeMic(), "dummy-key",
             output_speaker=FakeSpeaker(), on_text=events.append,

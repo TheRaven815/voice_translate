@@ -36,6 +36,15 @@ def test_resolve_prefers_cli_then_env_then_file(tmp_path, monkeypatch):
     assert config.resolve_api_key("from-cli") == "from-cli"
 
 
+def test_resolve_reuses_loaded_settings_but_respects_environment(tmp_path, monkeypatch):
+    _isolate(tmp_path, monkeypatch)
+    settings = config.Settings(api_key=" from-file ")
+    monkeypatch.setattr(config, "load", lambda: pytest.fail("Ayarlar tekrar okundu"))
+    assert config.resolve_api_key(settings=settings) == "from-file"
+    monkeypatch.setenv("GEMINI_API_KEY", "from-env")
+    assert config.resolve_api_key(settings=settings) == "from-env"
+
+
 def test_corrupt_file_is_empty_settings(tmp_path, monkeypatch):
     _isolate(tmp_path, monkeypatch)
     path = tmp_path / "config.json"
