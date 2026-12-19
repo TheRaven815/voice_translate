@@ -15,7 +15,7 @@ from pathlib import Path
 
 from config import load as load_config, parse_glossary, resolve_api_key
 from devices import default_microphone, default_speaker, list_devices, pick_loopback, pick_speaker
-from languages import LANGS, dest_code, source_code
+from languages import LANGS, dest_code, resolve_lang_code, source_code
 from loop import SystemAudioLoop
 from meta import APP_TITLE, __version__
 from reconnect import clone_loop_for_retry, format_user_error, run_with_retries
@@ -105,19 +105,17 @@ def main(argv: list[str] | None = None) -> int:
             print("Hata: Loopback ses aygıtı bulunamadı.", file=sys.stderr)
             sys.exit(2)
         info(f"Sistem sesi yakalanıyor (loopback): {source.name}")
-    code_map = {v.lower(): v for v in LANGS.values()}
     src_raw = args.src.strip()
     if src_raw.lower() in ("auto", ""):
         src = None
-    elif src_raw.lower() in code_map:
-        src = code_map[src_raw.lower()]
     else:
-        print(f"Hata: Geçersiz kaynak dil '{args.src}'. Desteklenen kodlar için --list-langs kullanın.", file=sys.stderr)
-        sys.exit(1)
+        src = resolve_lang_code(src_raw)
+        if src is None:
+            print(f"Hata: Geçersiz kaynak dil '{args.src}'. Desteklenen kodlar için --list-langs kullanın.", file=sys.stderr)
+            sys.exit(1)
     dst_raw = args.dst.strip()
-    if dst_raw.lower() in code_map:
-        dst_clean = code_map[dst_raw.lower()]
-    else:
+    dst_clean = resolve_lang_code(dst_raw)
+    if dst_clean is None:
         print(f"Hata: Geçersiz hedef dil '{args.dst}'. Desteklenen kodlar için --list-langs kullanın.", file=sys.stderr)
         sys.exit(1)
     if args.text_only:

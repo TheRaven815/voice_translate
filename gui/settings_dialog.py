@@ -389,15 +389,19 @@ class SettingsDialogMixin:
         if self._settings_status is not None and self._settings_status.winfo_exists():
             self._settings_status.configure(text=t("testing_key"), fg=C.dim)
 
+        log_queue = self.log_queue
+        validate_key = deps.validate_live_api_key
+        format_err = deps.format_user_error
+
         def _bg():
             try:
-                asyncio.run(deps.validate_live_api_key(key))
-                self.log_queue.put(f"[bilgi] {t('key_valid')}\n")
-                self.log_queue.put(("key_test_result", True, t("key_valid"), C.live))
+                asyncio.run(validate_key(key))
+                log_queue.put(f"[bilgi] {t('key_valid')}\n")
+                log_queue.put(("key_test_result", True, t("key_valid"), C.live))
             except Exception as e:
-                err_msg = deps.format_user_error(e)
-                self.log_queue.put(f"[hata] {t('key_test_failed_log').format(error=err_msg)}\n")
-                self.log_queue.put(
+                err_msg = format_err(e)
+                log_queue.put(f"[hata] {t('key_test_failed_log').format(error=err_msg)}\n")
+                log_queue.put(
                     ("key_test_result", False, t("key_invalid").format(error=err_msg), C.warn)
                 )
 

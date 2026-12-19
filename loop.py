@@ -31,7 +31,7 @@ from audio import (
     soften_join,
     to_16k_mono,
 )
-DEFAULT_MODEL = "models/gemini-3.5-live-translate-preview"
+DEFAULT_MODEL = "models/gemini-4-live-translate"
 
 # Kayıt tamponu: okuma yine 20 ms bloklarla yapılır, ancak WASAPI tarafında
 # ~100 ms'lik tampon tutulur; zamanlama dalgalanmalarında "data

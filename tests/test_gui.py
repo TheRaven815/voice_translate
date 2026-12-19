@@ -70,7 +70,7 @@ def test_app_name_version_and_about():
     try:
         assert app.title() == APP_TITLE == "Ahenk"
         assert app.brand["text"] == "Ahenk"
-        assert app.version_lbl["text"] == "v0.7.8"
+        assert app.version_lbl["text"] == "v0.8.0"
         assert ICON_ICO.is_file()
         assert ICON_PNG.is_file()
         assert ABOUT_LOGO_PNG.is_file()
@@ -81,7 +81,7 @@ def test_app_name_version_and_about():
         assert app._about is not None
         assert app._about.title() == "Hakkında"
         assert app.about_name["text"] == "Ahenk"
-        assert app.about_version["text"] == "v0.7.8"
+        assert app.about_version["text"] == "v0.8.0"
         assert app.about_author["text"] == APP_AUTHOR == "Enes Eliağır"
         assert app.about_update_status["text"] == "Kaynak kod modu"
         assert app.about_update_btn["text"] == "Güncellemeleri denetle"
@@ -2999,3 +2999,97 @@ def test_level_slider_antialiased_rendering_and_updates():
     finally:
         C.apply_theme(previous)
         root.destroy()
+
+
+def test_google_live_translate_language_catalog_consistency():
+    from i18n import set_ui_lang
+    from languages import (
+        AUTO_SRC,
+        LANGS,
+        canonical_name,
+        dest_code,
+        display_language_names,
+        display_name,
+        is_rtl,
+        lang_code_to_name,
+        resolve_lang_code,
+        source_code,
+        src_code_to_name,
+    )
+
+    assert len(LANGS) == 78
+    assert len(set(LANGS.values())) == len(LANGS)
+    assert list(LANGS)[0] == "İngilizce"
+    assert list(LANGS)[1] == "Türkçe"
+
+    # Her dilin benzersiz EN karşılığı ve tam çift yönlü dönüşümü olmalı
+    try:
+        set_ui_lang("en")
+        en_names = display_language_names()
+        assert len(en_names) == len(LANGS)
+        assert len(set(en_names)) == len(LANGS)
+        assert display_name(AUTO_SRC) == "Automatic"
+        for tr_name, code in LANGS.items():
+            en_name = display_name(tr_name)
+            assert canonical_name(en_name) == tr_name
+            assert lang_code_to_name(code) == tr_name
+            assert src_code_to_name(code) == tr_name
+            assert resolve_lang_code(code) == code
+            assert resolve_lang_code(code.upper()) == code
+    finally:
+        set_ui_lang("tr")
+
+    # Eski kayıtlar ve Google doküman kod takma adları geriye dönük uyumlu olmalı
+    assert lang_code_to_name("pt") == "Portekizce (Brezilya)"
+    assert lang_code_to_name("pt-PT") == "Portekizce (Portekiz)"
+    assert lang_code_to_name("Portekizce") == "Portekizce (Brezilya)"
+    assert source_code("Portekizce") == "pt-BR"
+    assert dest_code("Portekizce") == "pt-BR"
+    assert lang_code_to_name("zh-Hans") == "Çince (Basitleştirilmiş)"
+    assert lang_code_to_name("zh-Hant") == "Çince (Geleneksel)"
+    assert lang_code_to_name("nb") == "Norveççe"
+    assert lang_code_to_name("tl") == "Filipince"
+    assert lang_code_to_name("iw") == "İbranice"
+
+    # RTL algılaması hem Türkçe/İngilizce adlar hem BCP-47 kodları için çalışmalı
+    for rtl_item in ("ar", "fa", "he", "sd", "ur", "Arapça", "Arabic", "Farsça", "Persian", "İbranice", "Hebrew", "Sintçe", "Sindhi", "Urduca", "Urdu"):
+        assert is_rtl(rtl_item), f"Expected RTL for {rtl_item!r}"
+    for ltr_item in ("tr", "en", "az", "el", "Türkçe", "English", "Azerbaycanca", "Greek"):
+        assert not is_rtl(ltr_item), f"Expected LTR for {ltr_item!r}"
+
+
+def test_select_long_language_list_scrollbar_and_turkish_typeahead():
+    from languages import display_language_names
+
+    root = tk.Tk()
+    try:
+        vals = display_language_names()
+        var = tk.StringVar(value=vals[0])
+        sel = Select(root, textvariable=var, values=vals)
+        sel.pack()
+        root.update_idletasks()
+
+        sel._toggle()
+        root.update()
+        assert sel._pop is not None
+        assert sel._canvas is not None
+        inner = sel._pop.winfo_children()[0]
+        assert any(isinstance(child, tk.Scrollbar) for child in inner.winfo_children())
+
+        # Türkçe çok karakterli önekle arama ve otomatik kaydırma
+        for ch in "zu":
+            sel._on_key_char(type("Event", (), {"char": ch})())
+        assert vals[sel._highlight_idx] == "Zuluca"
+        top_f, bot_f = sel._canvas.yview()
+        assert bot_f > 0.9
+
+        # Türkçe 'İ' karakter katlama ("in" -> "İngilizce")
+        sel._type_buf = ""
+        for ch in "in":
+            sel._on_key_char(type("Event", (), {"char": ch})())
+        assert vals[sel._highlight_idx] == "İngilizce"
+
+        sel._close()
+    finally:
+        root.destroy()
+

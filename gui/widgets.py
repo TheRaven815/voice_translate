@@ -566,6 +566,8 @@ class Select(tk.Frame):
         self._rows: list[tk.Label] = []
         self._highlight_idx: int = -1
         self._canvas: tk.Canvas | None = None
+        self._type_buf: str = ""
+        self._type_ts: float = 0.0
         self._inner = tk.Frame(self, bg=C.panel, bd=0, highlightthickness=0)
         self._inner.pack(fill=tk.BOTH, expand=True, padx=1, pady=1)
         self._arr = tk.Label(
@@ -719,19 +721,56 @@ class Select(tk.Frame):
             return "break"
         return None
 
+    @staticmethod
+    def _fold_search(text: str) -> str:
+        # Türkçe İ -> i, I -> ı (Python .lower() İ için birleşik nokta '\u0307' üretir).
+        return text.replace("İ", "i").replace("I", "ı").lower().replace("\u0307", "")
+
     def _on_key_char(self, e):
         if self._state == "disabled" or not e.char or not self._values:
             return
-        ch = e.char.lower()
-        if not ch.isalnum():
+        ch = self._fold_search(e.char)
+        if not ch or not ch.isalnum():
             return
-        for i, val in enumerate(self._values):
-            if str(val).lower().startswith(ch):
-                if self._pop is not None:
-                    self._set_popup_highlight(i)
-                else:
-                    self.var.set(val)
-                break
+        now = time.monotonic()
+        if now - self._type_ts > 0.75:
+            self._type_buf = ""
+        self._type_ts = now
+
+        n = len(self._values)
+        cur = self._highlight_idx if self._pop is not None else self.current()
+        folded = [self._fold_search(str(v)) for v in self._values]
+
+        match_idx: int | None = None
+        if self._type_buf == ch:
+            # Aynı harfe tekrar basılınca eşleşen sonraki öğeye geç.
+            start = (cur + 1) % n if cur >= 0 else 0
+            for offset in range(n):
+                idx = (start + offset) % n
+                if folded[idx].startswith(ch):
+                    match_idx = idx
+                    break
+        else:
+            candidate = self._type_buf + ch
+            for idx, text in enumerate(folded):
+                if text.startswith(candidate):
+                    match_idx = idx
+                    self._type_buf = candidate
+                    break
+            if match_idx is None:
+                self._type_buf = ch
+                start = (cur + 1) % n if cur >= 0 else 0
+                for offset in range(n):
+                    idx = (start + offset) % n
+                    if folded[idx].startswith(ch):
+                        match_idx = idx
+                        break
+
+        if match_idx is not None:
+            if self._pop is not None:
+                self._set_popup_highlight(match_idx, scroll=True)
+            else:
+                self.var.set(self._values[match_idx])
 
     def _toggle(self, _e=None):
         if self._state == "disabled":
@@ -768,14 +807,14 @@ class Select(tk.Frame):
         max_visible_below = max(2, int((space_below - 20) / row_h)) if space_below > 0 else 2
         max_visible_above = max(2, int((space_above - 20) / row_h)) if space_above > 0 else 2
 
-        if space_below < (min(8, len(self._values)) * row_h + 10) and space_above > space_below:
+        if space_below < (min(10, len(self._values)) * row_h + 10) and space_above > space_below:
             max_visible = max_visible_above
             open_above = True
         else:
             max_visible = max_visible_below
             open_above = False
 
-        visible = min(8, max_visible, max(1, len(self._values)))
+        visible = min(10, max_visible, max(1, len(self._values)))
         needs_scroll = len(self._values) > visible
         host = inner
         if needs_scroll:
@@ -783,9 +822,15 @@ class Select(tk.Frame):
                 inner, bg=C.panel, highlightthickness=0, bd=0, height=visible * row_h
             )
             self._canvas = canvas
+            scroll = tk.Scrollbar(
+                inner, command=canvas.yview, width=10, bg=C.hover, troughcolor=C.panel,
+                activebackground=C.dim, bd=0, highlightthickness=0, relief="flat",
+            )
+            canvas.configure(yscrollcommand=scroll.set)
             host = tk.Frame(canvas, bg=C.panel)
             win = canvas.create_window((0, 0), window=host, anchor="nw")
-            canvas.pack(fill=tk.BOTH, expand=True)
+            scroll.pack(side=tk.RIGHT, fill=tk.Y)
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
             def _sync(_e=None):
                 canvas.configure(scrollregion=canvas.bbox("all"))
                 canvas.itemconfigure(win, width=max(1, canvas.winfo_width()))
@@ -823,7 +868,7 @@ class Select(tk.Frame):
                 row.bind("<MouseWheel>", _wheel)
         x = self.winfo_rootx()
         y = (btn_y - (row_h * visible + 2) + 1) if open_above else (btn_y + btn_h - 1)
-        text_w = max((font_obj.measure(str(v)) for v in self._values), default=0) + 24
+        text_w = max((font_obj.measure(str(v)) for v in self._values), default=0) + 24 + (12 if needs_scroll else 0)
         w = max(self.winfo_width(), text_w)
         screen_w = self.winfo_screenwidth()
         if screen_w > 0 and x + w > screen_w and self.winfo_rootx() >= 0:
@@ -934,6 +979,7 @@ class Select(tk.Frame):
         return False
 
     def _close(self):
+        self._type_buf = ""
         if self._pop is None:
             return
         for top, seq, bid in self._top_bindings:

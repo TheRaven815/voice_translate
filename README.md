@@ -10,7 +10,7 @@ Sistem sesi · Mikrofon · Tek uygulama sesi → **metin + sesli çeviri**
 
 **[Türkçe](#ahenk)** · [English](README.en.md)
 
-[![Version](https://img.shields.io/badge/version-0.7.8-blue?style=flat-square)](meta.py)
+[![Version](https://img.shields.io/badge/version-0.8.0-blue?style=flat-square)](meta.py)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#gereksinimler)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -76,7 +76,7 @@ Sistem sesi · Mikrofon · Tek uygulama sesi → **metin + sesli çeviri**
 ### Çeviri deneyimi
 
 - **Kaynak dil:** `Otomatik` (model algılar) veya sabit BCP-47 kodu
-- **Hedef dil:** 20 dil (tablo aşağıda)
+- **Hedef dil:** 78 dil (Google Gemini Live Translate resmi listesi — aşağıda)
 - **Canlı duraklatma ve bas-konuş:** ses yakalamayı oturumu kesmeden duraklat/devam ettir (`Ctrl+P` / global kısayol) veya bas-konuş modunu kullan
 - **Özel sözlük (Glossary):** özel isimleri ve teknik terimleri doğru çevirtmek için iki sekmeli Ayarlar'da veya `--glossary` ile terim listesi tanımla
 - **İki panel:** **Duyulan** ve **Çeviri** — yukarı kaydırınca otomatik kaydırma kilitlenir (**En alta in** hapıyla dönülür), **`Ctrl+F`** ile canlı ve geçmiş transkriptlerde arama yapılır
@@ -103,7 +103,7 @@ Giriş aygıtı ── 48→16 kHz otomatik hız, 20 ms ──► mono + 16 kHz 
                                                         │
                                                         ▼
                                          Gemini Live (v1beta)
-                              models/gemini-3.5-live-translate-preview
+                              models/gemini-4-live-translate
                                                         │
                     ┌───────────────────┴───────────────────┐
                     ▼                                       ▼
@@ -130,11 +130,11 @@ Giriş aygıtı ── 48→16 kHz otomatik hız, 20 ms ──► mono + 16 kHz 
 | ➗ **Sinyal işleme** | `numpy` ≥ 1.26, < 3.0 | Ön bellekli FIR + `3:1`/`2:1` hızlı indirme / lineer resample, RMS/VU, 24 kHz PCM16 ↔ float |
 | 🤖 **Çeviri motoru** | `google-genai` ≥ 2.0, < 3.0 (`v1beta` Live API) | Canlı ses + çift transkript akışı, özel sözlük ve ek talimat desteği |
 | 🔑 **Yapılandırma** | `python-dotenv` ≥ 1.0 | `.env` / ortam değişkeni → `GEMINI_API_KEY` okuma |
-| 🧪 **Test & Kalite** | `pytest` ≥ 8 + `ruff` ≥ 0.8 | Ağsız sahte oturum testleri + sıfır-Tkinter CLI denetimi (Windows CI 3.11, 3.12, 3.13) |
+| 🧪 **Test & Kalite** | `pytest` ≥ 8 + `ruff` ≥ 0.8 | Ağsız sahte oturum testleri + sıfır-Tkinter CLI denetimi (Windows CI 3.14) |
 | 📦 **Dağıtım** | `pyinstaller` ≥ 6.10 + `Ahenk.spec` | Onefile `Ahenk.exe` (penceresiz) + sıfır-Tkinter `Ahenk-cli.exe` (konsol), SHA-256 + opsiyonel Authenticode |
 | 🔄 **Güncelleme** | Standart kütüphane (`urllib`) | GitHub Releases denetimi, boyut + SHA-256 doğrulama, atomik exe değişimi + geri alma |
 
-> Sürümler `requirements.txt` / `requirements-dev.txt` içinde sabit aralıklardadır. Model adı `GEMINI_LIVE_MODEL` ortam değişkeni veya `--model` bayrağı ile ezilebilir (varsayılan: `models/gemini-3.5-live-translate-preview`).
+> Sürümler `requirements.txt` / `requirements-dev.txt` içinde sabit aralıklardadır. Model adı `GEMINI_LIVE_MODEL` ortam değişkeni veya `--model` bayrağı ile ezilebilir (varsayılan: `models/gemini-4-live-translate`).
 
 ---
 
@@ -247,22 +247,31 @@ Durdurmak için `q` + Enter veya Ctrl+C (`--no-interactive` modunda doğrudan Ct
 
 ## 🌍 Diller
 
-Kaynak: **Otomatik + 20 dil**. Hedef: **20 dil** (`languages.py` — yeni dil görünen ad → BCP-47 olarak eklenir).
+Kaynak: **Otomatik + 78 dil**. Hedef: **78 dil** — Google Gemini Live Translate'in resmi olarak desteklediği tüm diller ([languages.py](languages.py); CLI'da tam liste için `python cli.py --list-langs`).
+
+Sık kullanılan diller listenin başında yer alır:
 
 | Arayüz adı | Kod | Arayüz adı | Kod |
 |---|---|---|---|
-| İngilizce | `en` | Felemenkçe | `nl` |
-| Türkçe | `tr` | Japonca | `ja` |
-| Almanca | `de` | Çince (Basitleştirilmiş) | `zh-CN` |
-| Fransızca | `fr` | Çince (Geleneksel) | `zh-TW` |
-| İspanyolca | `es` | Korece | `ko` |
-| İtalyanca | `it` | Hintçe | `hi` |
-| Portekizce | `pt` | Lehçe | `pl` |
-| Rusça | `ru` | Ukraynaca | `uk` |
-| Arapça | `ar` | Endonezce | `id` |
-| _(kaynakta ek)_ Otomatik | `auto` | Vietnamca / İsveççe | `vi` / `sv` |
+| İngilizce | `en` | Japonca | `ja` |
+| Türkçe | `tr` | Çince (Basitleştirilmiş) | `zh-CN` (`zh-Hans`) |
+| Almanca | `de` | Çince (Geleneksel) | `zh-TW` (`zh-Hant`) |
+| Fransızca | `fr` | Korece | `ko` |
+| İspanyolca | `es` | Hintçe | `hi` |
+| İtalyanca | `it` | Lehçe | `pl` |
+| Portekizce (Brezilya / Portekiz) | `pt-BR` / `pt-PT` | Ukraynaca | `uk` |
+| Rusça | `ru` | Endonezce | `id` |
+| Arapça | `ar` | Vietnamca | `vi` |
+| Felemenkçe | `nl` | İsveççe | `sv` |
 
-Kaynak **Otomatik** iken `language_codes` boş bırakılır, dili model algılar; hedefte Otomatik yoktur. Arapça hedefte sağdan-sola (RTL) metin yönü desteklenir.
+<details>
+<summary>Diğer 57 desteklenen dil</summary>
+
+Afrikaanca (`af`), Akanca (`ak`), Amharca (`am`), Arnavutça (`sq`), Azerbaycanca (`az`), Baskça (`eu`), Belarusça (`be`), Bengalce (`bn`), Birmanca (`my`), Bulgarca (`bg`), Cavaca (`jv`), Çekçe (`cs`), Danca (`da`), Ermenice (`hy`), Estonca (`et`), Farsça (`fa`), Filipince (`fil`), Fince (`fi`), Galiçyaca (`gl`), Guceratça (`gu`), Gürcüce (`ka`), Hausaca (`ha`), Hırvatça (`hr`), İbranice (`he`), İzlandaca (`is`), Kannadaca (`kn`), Katalanca (`ca`), Kazakça (`kk`), Kinyarvandaca (`rw`), Kmerce (`km`), Laoca (`lo`), Letonca (`lv`), Litvanca (`lt`), Macarca (`hu`), Makedonca (`mk`), Malayalamca (`ml`), Malayca (`ms`), Marathice (`mr`), Moğolca (`mn`), Nepalce (`ne`), Norveççe (`no`, `nb`), Özbekçe (`uz`), Pencapça (`pa`), Rumence (`ro`), Sırpça (`sr`), Sinhalaca (`si`), Sintçe (`sd`), Slovakça (`sk`), Slovence (`sl`), Sundaca (`su`), Svahilice (`sw`), Tamilce (`ta`), Tayca (`th`), Teluguca (`te`), Urduca (`ur`), Yunanca (`el`), Zuluca (`zu`).
+
+</details>
+
+Kaynak **Otomatik** (`auto`) iken `language_codes` boş bırakılır, dili model algılar; hedefte Otomatik yoktur. Arapça, Farsça, İbranice, Sintçe ve Urduca çıktılarında sağdan-sola (RTL) metin yönü desteklenir.
 
 ---
 
@@ -307,7 +316,7 @@ Aynı klasörde: `logs/ahenk.log` (dönen günlük, 1 MB × 2 yedek) ve `history
 
 ## 🔐 Gizlilik ve güvenlik
 
-- Yakalanan ses ve üretilen çeviri Google'a gönderilir. Model: `models/gemini-3.5-live-translate-preview`. Ücret ve kota [Gemini API](https://ai.google.dev/) şartlarına bağlıdır.
+- Yakalanan ses ve üretilen çeviri Google'a gönderilir. Model: `models/gemini-4-live-translate`. Ücret ve kota [Gemini API](https://ai.google.dev/) şartlarına bağlıdır.
 - Anahtar ve tercihler yalnızca bu makinedeki `config.json`'da durur.
 - Depoda gerçek anahtar, `.env` veya `config.json` yoktur. Yok sayılanlar: `.env`, `.env.*`, `config.json`, `.venv/`, `dist/`, `build/`, `*.spec`, `*.exe`.
 - Git geçmişi taranmıştır; gerçek anahtar yoktur. Commit e-postası GitHub noreply'dir.
@@ -379,8 +388,8 @@ Yalnızca Windows onefile `Ahenk.exe` dağıtımında etkindir. Uygulama açıl�
 İstemciler GitHub API'ye anahtarsız eriştiği için depo **public** olmalıdır. Yayın için `meta.py`, `pyproject.toml` ve `version_info.txt` sürümlerini eşitleyip `vMAJOR.MINOR.PATCH` etiketi gönderin:
 
 ```bat
-git tag v0.7.8
-git push origin v0.7.8
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 `.github/workflows/release.yml` testleri çalıştırır, onefile exe'leri derler, sertifika secret'ı (`WINDOWS_CERT_PFX_BASE64`) tanımlıysa `signtool` ile Authenticode imzalar, SHA-256 dosyasını üretir ve GitHub Release'e yükler. Taslak ve ön sürümler istemcilere sunulmaz.
@@ -422,7 +431,7 @@ Ağ çağrısı yok — istemci taklit edilir.
 | Uygulama seçim penceresi boş | Programı açın, penceredeki **Yenile** düğmesine basın; görünür penceresi ve masaüstü işlemi olmalı |
 | Seçili uygulama kapandı | Programı yeniden açın, **Masaüstü uygulaması seç…** üzerinden yeniden seçin |
 | Ses kesik / gecikmeli | Çıkışı **Hiçbiri** yapıp metni izleyin; ağı ve API kotasını denetleyin |
-| Çeviri yok, Duyulan var | Hedef dili ve model erişimini (`gemini-3.5-live-translate-preview`) denetleyin |
+| Çeviri yok, Duyulan var | Hedef dili ve model erişimini (`gemini-4-live-translate`) denetleyin |
 | Mikrofon 48 kHz açılmıyor | Ahenk `48000 → 44100 → 32000 → 24000 → 16000 Hz` ve stereo → mono yedeklerini otomatik dener; hâlâ açılmazsa Windows Kayıt ayarlarından sürücüyü/biçimi denetleyin |
 | Kısa kesinti uyarısı | Kablosuz aygıtlarda yaygındır, akış sürer; sürerse aygıtı/sürücüyü gözden geçirin |
 | Python bulunamadı | [python.org](https://www.python.org/downloads/) — kurulumda PATH seçeneği |
@@ -437,6 +446,6 @@ Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
 
 <div align="center">
 
-**Ahenk 0.7.8** · Enes Eliağır · [Sorun bildir](https://github.com/TheRaven815/voice_translate/issues) · [Sürümler](https://github.com/TheRaven815/voice_translate/releases)
+**Ahenk 0.8.0** · Enes Eliağır · [Sorun bildir](https://github.com/TheRaven815/voice_translate/issues) · [Sürümler](https://github.com/TheRaven815/voice_translate/releases)
 
 </div>

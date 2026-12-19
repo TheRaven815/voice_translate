@@ -40,6 +40,9 @@ class _InputPreviewMonitor:
 
     def shutdown(self) -> None:
         self._stop.set()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=0.25)
 
     def set_device(self, dev) -> None:
         with self._lock:

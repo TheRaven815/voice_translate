@@ -33,7 +33,7 @@ def _live_error_code(err: BaseException) -> int | None:
 
 
 def _is_planned_renewal(err: BaseException) -> bool:
-    """Sunucunun ~10 dk bağlantı sınırında istediği yenileme; ağ kopması değil."""
+    """Sunucunun oturum süre sınırında (~60 dk) istediği yenileme; ağ kopması değil."""
     return "goaway" in str(err).lower()
 
 

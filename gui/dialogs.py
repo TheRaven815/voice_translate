@@ -279,14 +279,17 @@ class DialogsMixin:
         if manual and not (self.worker is not None and self.worker.is_alive()):
             self._set_status("Güncelleme denetleniyor", C.warn)
 
+        log_queue = self.log_queue
+        log_exception = deps.log_exception
+
         def check() -> None:
             try:
-                self.log_queue.put(("update_result", check_for_update(), manual))
+                log_queue.put(("update_result", check_for_update(), manual))
             except UpdateError as exc:
-                self.log_queue.put(("update_error", str(exc), manual))
+                log_queue.put(("update_error", str(exc), manual))
             except Exception as exc:
-                deps.log_exception(exc, "Update check error")
-                self.log_queue.put(("update_error", "Beklenmeyen güncelleme denetimi hatası.", manual))
+                log_exception(exc, "Update check error")
+                log_queue.put(("update_error", "Beklenmeyen güncelleme denetimi hatası.", manual))
 
         deps.threading.Thread(target=check, name="update-check", daemon=True).start()
 
@@ -338,6 +341,8 @@ class DialogsMixin:
         self._paint_download_progress(0.0)
         self._append(f"[bilgi] {t('update_downloading_log').format(version=info.version)}\n")
 
+        log_queue = self.log_queue
+        log_exception = deps.log_exception
         last_progress = -1
 
         def on_progress(got: int, total: int) -> None:
@@ -346,20 +351,20 @@ class DialogsMixin:
             percent = int(round(frac * 100))
             if not cancel.is_set() and percent != last_progress:
                 last_progress = percent
-                self.log_queue.put(("update_progress", frac))
+                log_queue.put(("update_progress", frac))
 
         def download() -> None:
             try:
                 staged = download_update(info, on_progress=on_progress, cancel=cancel)
-                self.log_queue.put(("update_ready", staged, info))
+                log_queue.put(("update_ready", staged, info))
             except UpdateCancelled:
-                self.log_queue.put(("update_cancelled", None))
+                log_queue.put(("update_cancelled", None))
             except UpdateError as exc:
-                self.log_queue.put(("update_cancelled", None) if cancel.is_set() else ("update_error", str(exc), True))
+                log_queue.put(("update_cancelled", None) if cancel.is_set() else ("update_error", str(exc), True))
             except Exception as exc:
-                deps.log_exception(exc, "Update download error")
-                self.log_queue.put(("update_cancelled", None) if cancel.is_set()
-                                   else ("update_error", "Beklenmeyen güncelleme indirme hatası.", True))
+                log_exception(exc, "Update download error")
+                log_queue.put(("update_cancelled", None) if cancel.is_set()
+                              else ("update_error", "Beklenmeyen güncelleme indirme hatası.", True))
 
         deps.threading.Thread(target=download, name="update-download", daemon=True).start()
 

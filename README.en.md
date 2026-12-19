@@ -10,7 +10,7 @@ System audio · Microphone · Single-app audio → **text + spoken translation**
 
 [Türkçe](README.md) · **[English](#ahenk)**
 
-[![Version](https://img.shields.io/badge/version-0.7.8-blue?style=flat-square)](meta.py)
+[![Version](https://img.shields.io/badge/version-0.8.0-blue?style=flat-square)](meta.py)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](#requirements)
 [![License](https://img.shields.io/badge/license-MIT-green?style=flat-square)](LICENSE)
@@ -76,7 +76,7 @@ System audio · Microphone · Single-app audio → **text + spoken translation**
 ### Translation experience
 
 - **Source language:** `Otomatik` (Auto — detected by the model) or a fixed BCP-47 code
-- **Target language:** 20 languages (table below)
+- **Target language:** 78 languages (full official Google Gemini Live Translate list below)
 - **Live Pause / Resume & Push-to-Talk:** pause/resume audio sending without closing the session (`Ctrl+P` / global hotkey) or use Push-to-Talk mode
 - **Custom Glossary:** define terminology hints in two-tab Settings or via `--glossary` for proper names and domain terms
 - **Two panes:** **Duyulan** (Heard) and **Çeviri** (Translation) — scrolling up locks auto-scroll with a **Jump to live** pill, and **`Ctrl+F`** searches both live panes and session history
@@ -103,7 +103,7 @@ Input device ── 48→16 kHz auto-rate, 20 ms ────► mono + 16 kHz P
                                                         │
                                                         ▼
                                           Gemini Live (v1beta)
-                               models/gemini-3.5-live-translate-preview
+                               models/gemini-4-live-translate
                                                         │
                     ┌───────────────────┴───────────────────┐
                     ▼                                       ▼
@@ -130,11 +130,11 @@ Input device ── 48→16 kHz auto-rate, 20 ms ────► mono + 16 kHz P
 | ➗ **DSP** | `numpy` ≥ 1.26, < 3.0 | Pre-allocated FIR + `3:1`/`2:1` fast-path / linear resampling, RMS/VU, 24 kHz PCM16 ↔ float |
 | 🤖 **Translation engine** | `google-genai` ≥ 2.0, < 3.0 (`v1beta` Live API) | Live audio + dual transcript streams, glossary & custom prompt support |
 | 🔑 **Configuration** | `python-dotenv` ≥ 1.0 | `.env` / environment → `GEMINI_API_KEY` loading |
-| 🧪 **Testing & Lint** | `pytest` ≥ 8 + `ruff` ≥ 0.8 | Network-free mock tests + zero-Tkinter CLI check (Windows CI on 3.11, 3.12, 3.13) |
+| 🧪 **Testing & Lint** | `pytest` ≥ 8 + `ruff` ≥ 0.8 | Network-free mock tests + zero-Tkinter CLI check (Windows CI on 3.14) |
 | 📦 **Distribution** | `pyinstaller` ≥ 6.10 + `Ahenk.spec` | Onefile `Ahenk.exe` (windowed) + zero-Tkinter `Ahenk-cli.exe` (console), SHA-256 + optional Authenticode |
 | 🔄 **Updates** | Standard library (`urllib`) | GitHub Releases check, size + SHA-256 verification, atomic exe swap + rollback |
 
-> Pinned ranges live in `requirements.txt` / `requirements-dev.txt`. The model name can be overridden via the `GEMINI_LIVE_MODEL` environment variable or the `--model` flag (default: `models/gemini-3.5-live-translate-preview`).
+> Pinned ranges live in `requirements.txt` / `requirements-dev.txt`. The model name can be overridden via the `GEMINI_LIVE_MODEL` environment variable or the `--model` flag (default: `models/gemini-4-live-translate`).
 
 ---
 
@@ -247,22 +247,31 @@ Stop with `q` + Enter or Ctrl+C (direct Ctrl+C in `--no-interactive` mode). `cli
 
 ## 🌍 Languages
 
-Source: **Auto + 20 languages**. Target: **20 languages** (`languages.py` — add a language as display name → BCP-47).
+Source: **Auto + 78 languages**. Target: **78 languages** — the full official Google Gemini Live Translate list ([languages.py](languages.py); run `python cli.py --list-langs` for the full CLI code table).
 
-| UI name (TR) | Code | UI name (TR) | Code |
+Frequently used languages appear at the top:
+
+| UI name | Code | UI name | Code |
 |---|---|---|---|
-| İngilizce (English) | `en` | Felemenkçe (Dutch) | `nl` |
-| Türkçe (Turkish) | `tr` | Japonca (Japanese) | `ja` |
-| Almanca (German) | `de` | Çince (Basitleştirilmiş) (Simplified Chinese) | `zh-CN` |
-| Fransızca (French) | `fr` | Çince (Geleneksel) (Traditional Chinese) | `zh-TW` |
-| İspanyolca (Spanish) | `es` | Korece (Korean) | `ko` |
-| İtalyanca (Italian) | `it` | Hintçe (Hindi) | `hi` |
-| Portekizce (Portuguese) | `pt` | Lehçe (Polish) | `pl` |
-| Rusça (Russian) | `ru` | Ukraynaca (Ukrainian) | `uk` |
-| Arapça (Arabic) | `ar` | Endonezce (Indonesian) | `id` |
-| _(source only)_ Otomatik (Auto) | `auto` | Vietnamca / İsveççe (Vietnamese / Swedish) | `vi` / `sv` |
+| English (`İngilizce`) | `en` | Japanese (`Japonca`) | `ja` |
+| Turkish (`Türkçe`) | `tr` | Chinese (Simplified) | `zh-CN` (`zh-Hans`) |
+| German (`Almanca`) | `de` | Chinese (Traditional) | `zh-TW` (`zh-Hant`) |
+| French (`Fransızca`) | `fr` | Korean (`Korece`) | `ko` |
+| Spanish (`İspanyolca`) | `es` | Hindi (`Hintçe`) | `hi` |
+| Italian (`İtalyanca`) | `it` | Polish (`Lehçe`) | `pl` |
+| Portuguese (Brazil / Portugal) | `pt-BR` / `pt-PT` | Ukrainian (`Ukraynaca`) | `uk` |
+| Russian (`Rusça`) | `ru` | Indonesian (`Endonezce`) | `id` |
+| Arabic (`Arapça`) | `ar` | Vietnamese (`Vietnamca`) | `vi` |
+| Dutch (`Felemenkçe`) | `nl` | Swedish (`İsveççe`) | `sv` |
 
-With source **Otomatik**, `language_codes` is left empty and the model detects the language; there is no Auto on the target. Right-to-left (RTL) text direction is supported for Arabic output.
+<details>
+<summary>57 additional supported languages</summary>
+
+Afrikaans (`af`), Akan (`ak`), Albanian (`sq`), Amharic (`am`), Armenian (`hy`), Azerbaijani (`az`), Basque (`eu`), Belarusian (`be`), Bengali (`bn`), Bulgarian (`bg`), Burmese / Myanmar (`my`), Catalan (`ca`), Croatian (`hr`), Czech (`cs`), Danish (`da`), Estonian (`et`), Filipino (`fil`), Finnish (`fi`), Galician (`gl`), Georgian (`ka`), Greek (`el`), Gujarati (`gu`), Hausa (`ha`), Hebrew (`he`), Hungarian (`hu`), Icelandic (`is`), Javanese (`jv`), Kannada (`kn`), Kazakh (`kk`), Khmer (`km`), Kinyarwanda (`rw`), Lao (`lo`), Latvian (`lv`), Lithuanian (`lt`), Macedonian (`mk`), Malay (`ms`), Malayalam (`ml`), Marathi (`mr`), Mongolian (`mn`), Nepali (`ne`), Norwegian (`no`, `nb`), Persian (`fa`), Punjabi (`pa`), Romanian (`ro`), Serbian (`sr`), Sindhi (`sd`), Sinhala (`si`), Slovak (`sk`), Slovenian (`sl`), Sundanese (`su`), Swahili (`sw`), Tamil (`ta`), Telugu (`te`), Thai (`th`), Urdu (`ur`), Uzbek (`uz`), Zulu (`zu`).
+
+</details>
+
+With source **Otomatik** (`auto`), `language_codes` is left empty and the model detects the language; there is no Auto on the target. Right-to-left (RTL) text direction is supported for Arabic, Persian, Hebrew, Sindhi, and Urdu output.
 
 ---
 
@@ -307,7 +316,7 @@ Same folder: `logs/ahenk.log` (rotating log, 1 MB × 2 backups) and `history.jso
 
 ## 🔐 Privacy & security
 
-- Captured audio and the translation go to Google. Model: `models/gemini-3.5-live-translate-preview`. Billing and quotas follow the [Gemini API](https://ai.google.dev/) terms.
+- Captured audio and the translation go to Google. Model: `models/gemini-4-live-translate`. Billing and quotas follow the [Gemini API](https://ai.google.dev/) terms.
 - The key and preferences live only in this machine's `config.json`.
 - The tree contains no real key, `.env`, or `config.json`. Ignored: `.env`, `.env.*`, `config.json`, `.venv/`, `dist/`, `build/`, `*.spec`, `*.exe`.
 - Git history was scanned; no real keys. Commit email is GitHub noreply.
@@ -379,8 +388,8 @@ Automatic updates run only in the Windows onefile `Ahenk.exe` distribution. The 
 The repository must be **public** because clients call the GitHub API without credentials. To publish, set the same version in `meta.py`, `pyproject.toml`, and `version_info.txt`, then push a `vMAJOR.MINOR.PATCH` tag:
 
 ```bat
-git tag v0.7.8
-git push origin v0.7.8
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 `.github/workflows/release.yml` runs tests, builds the onefile exes, optionally signs them with `signtool` when `WINDOWS_CERT_PFX_BASE64` is configured, creates SHA-256 files, and uploads artifacts to a GitHub Release. Drafts and prereleases are not offered to clients.
@@ -422,7 +431,7 @@ No network — the client is faked.
 | App picker is empty | Open the app and click **Refresh** in the picker; it needs a visible window and desktop process |
 | Selected app exited | Reopen it and select it again through **Choose desktop app…** |
 | Choppy / delayed audio | Set output to **Hiçbiri** (None) and watch the text; check network and API quota |
-| Heard but no translation | Check the target language and model access (`gemini-3.5-live-translate-preview`) |
+| Heard but no translation | Check the target language and model access (`gemini-4-live-translate`) |
 | Microphone won't open at 48 kHz | Ahenk automatically tries `48000 → 44100 → 32000 → 24000 → 16000 Hz` and stereo → mono fallback; if all fail, check driver/format in Windows Recording settings |
 | Short-drop warning | Common on wireless devices, the stream continues; review device/drivers if it persists |
 | Python not found | [python.org](https://www.python.org/downloads/) — tick PATH in the installer |
@@ -437,6 +446,6 @@ This project is licensed under the [MIT License](LICENSE).
 
 <div align="center">
 
-**Ahenk 0.7.8** · Enes Eliağır · [Report an issue](https://github.com/TheRaven815/voice_translate/issues) · [Releases](https://github.com/TheRaven815/voice_translate/releases)
+**Ahenk 0.8.0** · Enes Eliağır · [Report an issue](https://github.com/TheRaven815/voice_translate/issues) · [Releases](https://github.com/TheRaven815/voice_translate/releases)
 
 </div>

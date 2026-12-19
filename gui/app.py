@@ -141,6 +141,8 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self.worker: threading.Thread | None = None
         self.loop_obj: SystemAudioLoop | None = None
         self._stopping = threading.Event()
+        self._closed = threading.Event()
+        self._scan_thread: threading.Thread | None = None
         self._session_id: int = 0
         self._pending_restart: bool = False
         self.inputs: list = []
@@ -1084,15 +1086,29 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
     def refresh_devices(self, async_scan: bool = True):
         stopping = self.worker is not None and self.worker.is_alive()
         if async_scan:
+            log_queue = self.log_queue
+            closed = self._closed
+
             def _scan():
                 try:
+                    if closed.is_set():
+                        return
                     ins = all_inputs()
+                    if closed.is_set():
+                        return
                     ins.extend(application_inputs())
+                    if closed.is_set():
+                        return
                     outs = all_outputs()
-                    self.log_queue.put(("devices_scanned", ins, outs, stopping))
+                    if not closed.is_set():
+                        log_queue.put(("devices_scanned", ins, outs, stopping))
                 except Exception as e:
-                    self.log_queue.put(("device_scan_error", str(e)))
-            threading.Thread(target=_scan, daemon=True).start()
+                    if not closed.is_set():
+                        log_queue.put(("device_scan_error", str(e)))
+
+            scan_thread = threading.Thread(target=_scan, name="device-scan", daemon=True)
+            self._scan_thread = scan_thread
+            scan_thread.start()
             return
 
         ins = all_inputs()
@@ -2723,6 +2739,9 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
         self.destroy()
 
     def destroy(self):
+        closed = getattr(self, "_closed", None)
+        if closed is not None:
+            closed.set()
         if self._update_cancel is not None:
             self._update_cancel.set()
         self._stop_activate_listener()
@@ -2731,6 +2750,10 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
                 self._preview.shutdown()
         except Exception:
             pass
+        scan_thread = getattr(self, "_scan_thread", None)
+        self._scan_thread = None
+        if scan_thread is not None and scan_thread.is_alive() and scan_thread is not threading.current_thread():
+            scan_thread.join(timeout=0.5)
         try:
             self._close_history()
         except Exception:
@@ -2776,17 +2799,7 @@ class App(OverlayMixin, SettingsDialogMixin, DialogsMixin, SingleInstanceMixin, 
             except OSError:
                 pass
             self._transcript_spill_path = None
-        for var_attr in (
-            "_dub_var",
-            "_dub_bg_var",
-            "_dub_ducking_var",
-            "_dub_bg_gain_var",
-            "_overlay_alpha_var",
-            "_save_history_var",
-            "_mute_shortcut_var",
-            "_start_stop_shortcut_var",
-            "_pause_shortcut_var",
-            "_push_to_talk_var",
-        ):
-            setattr(self, var_attr, None)
+        for attr, value in list(self.__dict__.items()):
+            if isinstance(value, (tk.Variable, tk.Image)):
+                setattr(self, attr, None)
         super().destroy()

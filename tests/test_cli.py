@@ -419,3 +419,28 @@ def test_cli_retries_transient_connection_error(monkeypatch, capsys):
     assert len(created_loops) == 2
     captured = capsys.readouterr()
     assert "Yeniden bağlanılıyor" in (captured.out + captured.err)
+
+
+def test_cli_accepts_google_live_translate_codes_and_aliases(monkeypatch):
+    cases = [
+        ("az", "el", "az", "el"),
+        ("fil", "zu", "fil", "zu"),
+        ("pt", "pt-PT", "pt-BR", "pt-PT"),
+        ("zh-Hans", "zh-Hant", "zh-CN", "zh-TW"),
+        ("nb", "tl", "no", "fil"),
+    ]
+    for src_in, dst_in, expected_src, expected_dst in cases:
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            ["cli.py", "--src", src_in, "--dst", dst_in, "--mic", "--api-key", "key"],
+        )
+        monkeypatch.setattr("cli.default_microphone", lambda: MagicMock(name="Mic"))
+        monkeypatch.setattr("cli.default_speaker", lambda: MagicMock(name="Spk"))
+        mock_loop_cls = MagicMock()
+        monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+        with patch("asyncio.run"):
+            cli.main()
+        assert mock_loop_cls.call_args.args[0] == expected_src
+        assert mock_loop_cls.call_args.args[1] == expected_dst
+

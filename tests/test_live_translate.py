@@ -63,7 +63,16 @@ def test_pcm16_to_float_carries_odd_byte_across_packets():
 
 
 
-def test_build_config_matches_installed_sdk():
+def test_build_config_matches_installed_sdk(monkeypatch):
+    from loop import DEFAULT_MODEL
+
+    assert DEFAULT_MODEL == "models/gemini-4-live-translate"
+    monkeypatch.delenv("GEMINI_LIVE_MODEL", raising=False)
+    assert SystemAudioLoop("en", "tr", None, "dummy_key").model == "models/gemini-4-live-translate"
+    monkeypatch.setenv("GEMINI_LIVE_MODEL", "models/custom-live")
+    assert SystemAudioLoop("en", "tr", None, "dummy_key").model == "models/custom-live"
+    assert SystemAudioLoop("en", "tr", None, "dummy_key", model="models/explicit-live").model == "models/explicit-live"
+
     cfg = build_config("en", "tr")
     assert cfg.translation_config.target_language_code == "tr"
     assert cfg.response_modalities == ["AUDIO"]
