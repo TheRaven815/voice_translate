@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ahenk"
-version = "0.8.1"
+version = "1.0.0"
 description = "PC sistem sesini veya mikrofonu Gemini Live ile gerçek zamanlı çeviren Windows uygulaması"
 readme = "README.md"
 authors = [{ name = "Enes Eliağır" }]
 license = { text = "MIT" }
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
     "google-genai>=2.0,<3.0",
     "soundcard>=0.4.3",
@@ -18,32 +18,15 @@ dependencies = [
 ]
 
 [project.scripts]
-ahenk = "main:main"
-ahenk-cli = "cli:main"
+ahenk = "ahenk.main:main"
+ahenk-cli = "ahenk.cli:main"
 
 [tool.setuptools]
-packages = ["gui"]
-py-modules = [
-    "applications",
-    "audio",
-    "cli",
-    "config",
-    "devices",
-    "export",
-    "i18n",
-    "languages",
-    "logger",
-    "hotkeys",
-    "loop",
-    "main",
-    "meta",
-    "notifications",
-    "process_audio",
-    "reconnect",
-    "single_instance",
-    "source_mute",
-    "updater",
-]
+packages = { find = { include = ["ahenk*"] } }
+
+[tool.setuptools.package-data]
+ahenk = ["assets/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
@@ -52,9 +35,12 @@ markers = [
 ]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py314"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E9", "F", "B", "E7", "PERF", "SIM", "UP", "C90"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 25
 

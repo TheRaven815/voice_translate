@@ -2,24 +2,28 @@ from __future__ import annotations
 
 import asyncio
 import io
+import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-import cli
+from ahenk import cli
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def test_cli_list_devices(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--list-devices"])
-    with patch("cli.list_devices") as mock_list:
+    with patch("ahenk.cli.list_devices") as mock_list:
         cli.main()
         mock_list.assert_called_once()
 
 
 def test_cli_missing_api_key_exits(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py"])
-    monkeypatch.setattr("cli.resolve_api_key", lambda _k: None)
+    monkeypatch.setattr("ahenk.cli.resolve_api_key", lambda _k: None)
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 1
@@ -38,12 +42,12 @@ def test_cli_runs_loop_with_args(monkeypatch):
     fake_speaker = MagicMock(name="FakeSpeaker")
     fake_speaker.name = "FakeSpeaker"
 
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: fake_speaker)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: fake_speaker)
 
     mock_loop_instance = MagicMock()
     mock_loop_cls = MagicMock(return_value=mock_loop_instance)
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run") as mock_run:
         cli.main()
@@ -58,8 +62,8 @@ def test_cli_runs_loop_with_args(monkeypatch):
         mock_run.assert_called_once()
 
 def test_cli_uses_default_languages_from_config(monkeypatch):
-    from config import Settings
-    monkeypatch.setattr("cli.load_config", lambda: Settings(src_lang="Fransızca", dst_lang="Almanca"))
+    from ahenk.core.config import Settings
+    monkeypatch.setattr("ahenk.cli.load_config", lambda: Settings(src_lang="Fransızca", dst_lang="Almanca"))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -67,9 +71,9 @@ def test_cli_uses_default_languages_from_config(monkeypatch):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run"):
         cli.main()
@@ -86,10 +90,10 @@ def test_cli_text_only_flag(monkeypatch):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
 
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run"):
         cli.main()
@@ -106,11 +110,11 @@ def test_cli_speaker_none_falls_back_to_text_only(monkeypatch, capsys):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: None)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: None)
 
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run"):
         cli.main()
@@ -122,7 +126,7 @@ def test_cli_speaker_none_falls_back_to_text_only(monkeypatch, capsys):
 
 def test_cli_mic_none_exits(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--api-key", "test_key", "--mic"])
-    monkeypatch.setattr("cli.default_microphone", lambda: None)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: None)
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2
@@ -133,7 +137,7 @@ def test_cli_loopback_error_exits(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--api-key", "test_key"])
     def _fail(_dev):
         raise RuntimeError("Loopback cihaz bulunamadı.")
-    monkeypatch.setattr("cli.pick_loopback", _fail)
+    monkeypatch.setattr("ahenk.cli.pick_loopback", _fail)
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 2
@@ -168,15 +172,15 @@ def test_cli_json_mode(monkeypatch, capsys):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: None)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: None)
 
     captured_on_text = []
     def mock_init(*args, **kwargs):
         captured_on_text.append(kwargs.get("on_text"))
         return MagicMock()
 
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_init)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_init)
 
     with patch("asyncio.run"):
         cli.main()
@@ -192,7 +196,7 @@ def test_cli_json_mode(monkeypatch, capsys):
 
 def test_cli_invalid_languages_exit(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--src", "xyz", "--mic", "--api-key", "key"])
-    monkeypatch.setattr("cli.default_microphone", lambda: MagicMock(name="Mic"))
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: MagicMock(name="Mic"))
     with pytest.raises(SystemExit) as exc:
         cli.main()
     assert exc.value.code == 1
@@ -208,11 +212,11 @@ def test_cli_no_interactive_flag(monkeypatch):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: MagicMock(name="Spk"))
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: MagicMock(name="Spk"))
 
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run"):
         cli.main()
@@ -230,11 +234,11 @@ def test_cli_custom_output_speaker(monkeypatch):
     fake_speaker = MagicMock(name="Headphones")
     fake_speaker.name = "Headphones"
 
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.pick_speaker", lambda name: fake_speaker)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.pick_speaker", lambda name: fake_speaker)
 
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     with patch("asyncio.run"):
         cli.main()
@@ -244,9 +248,9 @@ def test_cli_custom_output_speaker(monkeypatch):
 def test_cli_handles_exception_group_cancelled(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--api-key", "test_key", "--mic"])
     fake_source = MagicMock(name="FakeMic")
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: MagicMock())
-    monkeypatch.setattr("cli.SystemAudioLoop", MagicMock())
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: MagicMock())
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", MagicMock())
 
     cancelled = asyncio.CancelledError("Kullanıcı çıkışı")
     eg = BaseExceptionGroup("taskgroup", [cancelled])
@@ -257,10 +261,10 @@ def test_cli_handles_exception_group_cancelled(monkeypatch, capsys):
 
 def test_h18_main_entrypoint_exists_and_routes_helper(monkeypatch):
     """H18: main.py içinde main() fonksiyonu bulunmalı ve CLI helper'a yönlendirebilmeli."""
-    import main
-    from updater import HELPER_ARG
+    from ahenk import main
+    from ahenk.update.updater import HELPER_ARG
     assert callable(main.main)
-    with patch("main.run_update_helper", return_value=42) as mock_helper:
+    with patch("ahenk.main.run_update_helper", return_value=42) as mock_helper:
         code = main.main(["main.py", HELPER_ARG, "123", "target.exe", "sha256"])
         assert code == 42
         mock_helper.assert_called_once_with("123", "target.exe", "sha256")
@@ -269,10 +273,10 @@ def test_h22_chinese_language_codes_accepted(monkeypatch):
     """H22: zh-CN ve zh-TW dil kodları (büyük/küçük harf duyarsız) kabul edilmeli."""
     for code in ("zh-CN", "zh-cn", "zh-TW", "zh-tw"):
         monkeypatch.setattr(sys, "argv", ["cli.py", "--src", code, "--dst", code, "--mic", "--api-key", "key"])
-        monkeypatch.setattr("cli.default_microphone", lambda: MagicMock(name="Mic"))
-        monkeypatch.setattr("cli.default_speaker", lambda: MagicMock(name="Spk"))
+        monkeypatch.setattr("ahenk.cli.default_microphone", lambda: MagicMock(name="Mic"))
+        monkeypatch.setattr("ahenk.cli.default_speaker", lambda: MagicMock(name="Spk"))
         mock_loop_cls = MagicMock()
-        monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+        monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
         with patch("asyncio.run"):
             cli.main()
             mock_loop_cls.assert_called_once()
@@ -288,9 +292,9 @@ def test_h23_json_mode_routes_stop_message_to_stderr(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["cli.py", "--api-key", "test_key", "--mic", "--json"])
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("cli.default_speaker", lambda: MagicMock())
-    monkeypatch.setattr("cli.SystemAudioLoop", MagicMock())
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_speaker", lambda: MagicMock())
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", MagicMock())
 
     with patch("asyncio.run", side_effect=KeyboardInterrupt()):
         cli.main()
@@ -301,25 +305,28 @@ def test_h23_json_mode_routes_stop_message_to_stderr(monkeypatch, capsys):
 
 def test_h20_h21_batch_launcher_preserves_exit_code_and_arguments():
     """H20 & H21: ahenk.bat alt işlem hata kodunu kaybetmemeli ve 9'dan fazla argümanı kesmemeli."""
-    import subprocess
     import os
     if os.name != "nt":
         pytest.skip("Windows batch test")
+    # Göreli ad, NoDefaultCurrentDirectoryInExePath tanımlıysa bulunamaz.
+    launcher = str(Path(cli.__file__).parents[1] / "ahenk.bat")
 
     # H20: Hata kodu (örneğin argparse bilinmeyen argümanda 2 döner) sıfırlanmamalı
     res = subprocess.run(
-        ["cmd.exe", "/c", "ahenk.bat", "cli", "--nonexistent-flag-for-testing"],
+        ["cmd.exe", "/c", launcher, "cli", "--nonexistent-flag-for-testing"],
         capture_output=True,
         text=True,
+        creationflags=NO_WINDOW,
     )
     assert res.returncode == 2
 
     # H21: 9'dan fazla argüman verildiğinde (%2-%9 sınırı) tüm argümanlar aktarılmalı
     args = [f"--test-arg-{i}" for i in range(12)]
     res = subprocess.run(
-        ["cmd.exe", "/c", "ahenk.bat", "cli", *args],
+        ["cmd.exe", "/c", launcher, "cli", *args],
         capture_output=True,
         text=True,
+        creationflags=NO_WINDOW,
     )
     assert res.returncode == 2
     assert "--test-arg-11" in res.stderr
@@ -327,16 +334,15 @@ def test_h20_h21_batch_launcher_preserves_exit_code_and_arguments():
 
 def test_cli_does_not_import_tkinter_or_gui():
     """CLI modülü gui.app veya tkinter bağımlılığı yüklememeli."""
-    import subprocess
-
     res = subprocess.run(
         [
             sys.executable,
             "-c",
-            "import sys, cli; assert 'tkinter' not in sys.modules and 'gui.app' not in sys.modules",
+            "import sys, ahenk.cli; assert 'tkinter' not in sys.modules and 'ahenk.gui.app' not in sys.modules",
         ],
         capture_output=True,
         text=True,
+        creationflags=NO_WINDOW,
     )
     assert res.returncode == 0, res.stderr
 
@@ -347,10 +353,10 @@ def test_cli_glossary_inline_and_file_and_prompt(tmp_path, monkeypatch):
 
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
 
     mock_loop_cls = MagicMock()
-    monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
 
     monkeypatch.setattr(
         sys,
@@ -385,8 +391,8 @@ def test_cli_retries_transient_connection_error(monkeypatch, capsys):
     )
     fake_source = MagicMock(name="FakeMic")
     fake_source.name = "FakeMic"
-    monkeypatch.setattr("cli.default_microphone", lambda: fake_source)
-    monkeypatch.setattr("reconnect.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: fake_source)
+    monkeypatch.setattr("ahenk.translation.reconnect.time.sleep", lambda _s: None)
 
     created_loops = []
 
@@ -400,7 +406,7 @@ def test_cli_retries_transient_connection_error(monkeypatch, capsys):
         created_loops.append(inst)
         return inst
 
-    monkeypatch.setattr("cli.SystemAudioLoop", make_loop)
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", make_loop)
 
     calls = {"n": 0}
 
@@ -435,12 +441,58 @@ def test_cli_accepts_google_live_translate_codes_and_aliases(monkeypatch):
             "argv",
             ["cli.py", "--src", src_in, "--dst", dst_in, "--mic", "--api-key", "key"],
         )
-        monkeypatch.setattr("cli.default_microphone", lambda: MagicMock(name="Mic"))
-        monkeypatch.setattr("cli.default_speaker", lambda: MagicMock(name="Spk"))
+        monkeypatch.setattr("ahenk.cli.default_microphone", lambda: MagicMock(name="Mic"))
+        monkeypatch.setattr("ahenk.cli.default_speaker", lambda: MagicMock(name="Spk"))
         mock_loop_cls = MagicMock()
-        monkeypatch.setattr("cli.SystemAudioLoop", mock_loop_cls)
+        monkeypatch.setattr("ahenk.cli.SystemAudioLoop", mock_loop_cls)
         with patch("asyncio.run"):
             cli.main()
         assert mock_loop_cls.call_args.args[0] == expected_src
         assert mock_loop_cls.call_args.args[1] == expected_dst
 
+
+def _run_cli(monkeypatch, *args, messages=()):
+    """CLI'yı sahte oturumla çalıştırır; ``messages`` oturumdan gelmiş gibi iletilir."""
+    monkeypatch.setattr("ahenk.cli.default_microphone", lambda: MagicMock(name="Mic"))
+
+    def make_loop(*_args, on_text, **_kwargs):
+        for message in messages:
+            on_text(message)
+        return MagicMock()
+
+    monkeypatch.setattr("ahenk.cli.SystemAudioLoop", make_loop)
+    with patch("asyncio.run"):
+        return cli.main(["--mic", "--text-only", "--api-key", "key", *args])
+
+
+def test_text_log_writes_sentences_and_creates_the_folder(tmp_path, monkeypatch):
+    path = tmp_path / "yeni" / "klasör" / "ahenk.log"
+    fragments = [
+        ("heard", "Hello "), ("trans", "Mer"), ("heard", "world."), ("trans", "haba"), ("trans", " dünya."),
+        ("log", "[bilgi] bağlandı\n"), ("trans", "Yarım"), ("trans_end",), ("heard", "kalan"),
+    ]
+    assert _run_cli(monkeypatch, "--log", str(path), messages=fragments) == 0
+    assert path.read_text(encoding="utf-8").splitlines() == [
+        "[heard] Hello world.", "[trans] Merhaba dünya.", "[bilgi] bağlandı", "[trans] Yarım", "[heard] kalan",
+    ]
+
+
+def test_unwritable_log_is_reported_without_a_traceback(tmp_path, monkeypatch, capsys):
+    with pytest.raises(SystemExit) as exc:
+        _run_cli(monkeypatch, "--log", str(tmp_path))  # Dosya değil, klasör.
+    assert exc.value.code == 1
+    assert "Günlük dosyası açılamadı" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("option", [("--volume", "3"), ("--volume", "-1"), ("--vad", "2"), ("--vad", "nan"), ("--vad", "x")])
+def test_out_of_range_numbers_are_rejected(monkeypatch, capsys, option):
+    with pytest.raises(SystemExit) as exc:
+        _run_cli(monkeypatch, *option)
+    assert exc.value.code == 2
+    assert "arasında bir sayı olmalı" in capsys.readouterr().err
+
+
+def test_api_key_help_recommends_the_environment_variable(monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--help"])
+    assert "GEMINI_API_KEY" in capsys.readouterr().out

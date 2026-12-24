@@ -14,35 +14,36 @@ Conversation-green is not a pass. Re-run here.
 Repo root, Windows:
 
 ```bat
-venv\Scripts\python.exe -m pytest -q -m "not device"
-venv\Scripts\python.exe -m cli --version
-venv\Scripts\python.exe -m cli --list-langs
+.venv\Scripts\python.exe -m pytest -q -m "not device"
+.venv\Scripts\python.exe -m ahenk.cli --version
+.venv\Scripts\python.exe -m ahenk.cli --list-langs
 ```
 
 Must be exit code 0. Same command CI uses: `.github/workflows/ci.yml` and `release.yml`.
 
 ## Agent
 
-1. Prefer `venv/Scripts/python.exe` when that file exists.
+1. Prefer `.venv/Scripts/python.exe` when that file exists.
 2. Run, timeout ≥ 180s:
 
 ```bat
-venv\Scripts\python.exe -m pytest -q -m "not device"
+.venv\Scripts\python.exe -m pytest -q -m "not device"
 ```
 
 3. Then:
 
 ```bat
-venv\Scripts\python.exe -m cli --version
-venv\Scripts\python.exe -m cli --list-langs
+.venv\Scripts\python.exe -m ahenk.cli --version
+.venv\Scripts\python.exe -m ahenk.cli --list-langs
 ```
 
 `--list-langs` must print Turkish without `UnicodeEncodeError`.
 
 4. Any non-zero pytest, failed assert, or CLI traceback → **stop**. No commit+tag, no `tag -f`, no `push origin v*`.
 5. If creating/moving `vX.Y.Z`, versions must match the tag:
-   - `meta.py` `__version__`
+   - `ahenk/core/meta.py` `__version__`
    - `pyproject.toml` `project.version`
-   - `version_info.txt` `filevers` / `prodvers` / `FileVersion` / `ProductVersion`
-6. Local interpreter is often 3.14; CI is 3.11/3.12. Warning filters and Tk `FocusOut` differ. Do not skip the suite because it passed on 3.14 earlier.
+   - `packaging/version_info.txt` `filevers` / `prodvers` / `FileVersion` / `ProductVersion`
+   - `docs/CHANGELOG.md` has a `## vX.Y.Z — date` entry with `### Türkçe` and `### English` notes
+6. Local, CI and the release build all use Python 3.14 with `requirements/lock.txt`. Do not skip the suite because it passed earlier.
 7. After a pass, commit (cg skill if the user asked) then tag. Never tag before the test command in this turn.

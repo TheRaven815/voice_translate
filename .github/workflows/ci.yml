@@ -15,11 +15,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements/lock.txt
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pytest ruff
+        run: python -m pip install --require-hashes -r requirements/lock.txt
       - name: Lint with ruff
         run: |
           ruff check .
@@ -29,10 +28,33 @@ jobs:
       - name: Verify wheel packaging and CLI entrypoint
         shell: pwsh
         run: |
-          pip install build
           python -m build --wheel
           $whl = (Get-Item dist/*.whl).FullName
           pip install $whl
-          python -c "import sys, cli; assert 'tkinter' not in sys.modules and 'gui.app' not in sys.modules"
+          python -c "import sys, ahenk.cli; assert 'tkinter' not in sys.modules and 'ahenk.gui.app' not in sys.modules"
           ahenk-cli --version
           ahenk-cli --list-langs
+
+  # Yayın derlemesi etiketten önce burada denenir.
+  build:
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements/lock.txt
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements/lock.txt
+      - name: Build onefile executables
+        run: python -m PyInstaller --noconfirm --clean packaging/Ahenk.spec
+      - name: Verify built executables
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist\Ahenk.exe)) { throw "Ahenk.exe was not built" }
+          dist\Ahenk-cli.exe --version
+          if ($LASTEXITCODE) { throw "Ahenk-cli.exe --version failed" }
+          dist\Ahenk-cli.exe --list-langs
+          if ($LASTEXITCODE) { throw "Ahenk-cli.exe --list-langs failed" }
