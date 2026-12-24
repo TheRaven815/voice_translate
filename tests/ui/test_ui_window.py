@@ -480,6 +480,8 @@ def test_closing_saves_moved_window_and_maximized_state(monkeypatch):
     app.update()
     app.state("zoomed")
     app.update()
+    app.geometry("+-8+-8")  # Tk bazı sistemlerde ekranı kaplayan pencerenin konumunu verir.
+    app.update()
     app._on_close()
     saved = config.load()
     assert (saved.window_geom, saved.window_zoomed) == ("900x500+120+140", True)
@@ -523,7 +525,7 @@ def test_dialogs_open_on_the_monitor_of_the_main_window(monkeypatch):
 
 @pytest.mark.parametrize("lang", ["tr", "en"])
 @pytest.mark.parametrize("scale", [1.0, 1.5, 2.0])
-def test_no_text_is_clipped_at_any_scale(monkeypatch, scale, lang):
+def test_no_text_is_clipped_at_any_scale(monkeypatch, full_hd, scale, lang):
     import time
 
     from ahenk.core.i18n import set_ui_lang
@@ -553,7 +555,7 @@ def test_no_text_is_clipped_at_any_scale(monkeypatch, scale, lang):
         app.destroy()
 
 
-def test_moving_to_a_monitor_with_another_scale_resizes_the_interface(monkeypatch):
+def test_moving_to_a_monitor_with_another_scale_resizes_the_interface(monkeypatch, full_hd):
     from ahenk.gui.theme import ui_scale
 
     def sizes():
@@ -583,7 +585,7 @@ def test_moving_to_a_monitor_with_another_scale_resizes_the_interface(monkeypatc
         app.destroy()
 
 
-def test_detected_language_is_hidden_when_it_does_not_fit():
+def test_detected_language_is_hidden_when_it_does_not_fit(full_hd):
     app = App()
     try:
         app.geometry("1400x600")

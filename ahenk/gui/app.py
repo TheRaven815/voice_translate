@@ -132,8 +132,9 @@ class App(
         if self._dpi:
             self.tk.call("tk", "scaling", self._dpi / 72)
         set_scale(self.winfo_fpixels("1i") / 96)
-        # Ekranı kaplarken Tk normal boyutu vermez; son normal boyutu ayrıca tut.
+        # Ekranı kaplarken Tk normal boyutu ve konumu güvenilir vermez; sonuncuları ayrıca tut.
         self._normal_size = rect[2:] if rect else px((960, 580))
+        self._normal_position = "+{}+{}".format(*rect) if rect else ""
         self.geometry("{2}x{3}+{0}+{1}".format(*rect) if rect else "{}x{}".format(*self._normal_size))
         self._zoomed = bool(getattr(cfg, "window_zoomed", False))
         self.configure(bg=C.bg)
@@ -366,6 +367,7 @@ class App(
         self.main.columnconfigure(1, weight=1)
         self.main.rowconfigure(2, weight=1)
         self.main.bind("<Configure>", self._track_window_size)
+        self.bind("<Configure>", self._track_window_position, add="+")
 
         self._build_rail(self.rail)
         self._build_main(self.main)
@@ -393,12 +395,17 @@ class App(
             if state == "normal":
                 self._normal_size = (self.winfo_width(), self.winfo_height())
 
+    def _track_window_position(self, event) -> None:
+        # Bağ, alt denetimlerin olaylarını da alır.
+        if event.widget is self and self.state() == "normal":
+            self._normal_position = self.geometry().lstrip("0123456789x")
+
     def _window_geometry(self) -> str:
-        """Kaydedilecek normal konum; ekranı kaplarken boyut son normal boyuttur."""
+        """Kaydedilecek konum; ekranı kaplarken boyut ve konum son normal değerlerdir."""
         geometry = self.geometry()
         if self._zoomed:
             width, height = self._normal_size
-            geometry = f"{width}x{height}" + geometry.lstrip("0123456789x")
+            geometry = f"{width}x{height}" + (self._normal_position or geometry.lstrip("0123456789x"))
         return geometry
 
     def _fit_minimum_size(self) -> None:
